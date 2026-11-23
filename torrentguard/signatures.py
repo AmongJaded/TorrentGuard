@@ -253,10 +253,14 @@ def classify_filename(name: str) -> Assessment:
                 else Kind.TEXT)
     else:
         kind = Kind.UNKNOWN
+        # An unrecognised or missing extension means the type cannot be
+        # decided from the name alone: warn rather than pretend it is safe.
+        if risk < Risk.CAUTION:
+            risk = Risk.CAUTION
         if not ext:
-            reasons.append("no file extension")
+            reasons.append("no file extension (type unknown until scanned)")
         else:
-            reasons.append(f"unknown extension .{ext}")
+            reasons.append(f"unrecognised extension .{ext} (type unknown until scanned)")
 
     # Dotfile that is executable / a device path could be dropped into $HOME.
     if base.startswith(".") and ext in DANGER_EXTS:

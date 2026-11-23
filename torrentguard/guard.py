@@ -162,7 +162,13 @@ _CLAM_CANDIDATES = (
 
 
 def find_clamscan() -> str | None:
-    """Locate a usable clamscan binary (host, flatpak, or vendored copy)."""
+    """Locate a usable clamscan binary (host, flatpak, or vendored copy).
+
+    Set TORRENTGUARD_DISABLE_CLAMAV=1 to skip scanning entirely (tests, or a
+    user who does not want the extra CPU time).
+    """
+    if os.environ.get("TORRENTGUARD_DISABLE_CLAMAV", "").lower() in ("1", "true", "yes"):
+        return None
     for cand in _CLAM_CANDIDATES:
         if os.path.isabs(cand):
             if os.path.isfile(cand) and os.access(cand, os.X_OK):
@@ -193,25 +199,71 @@ def vendored_root(clamscan_path: str) -> str | None:
     return None
 
 
-def _clamav_scan(path: str, clamscan: str, timeout: float) -> str:
-    """Return '', 'clean', or 'infected: <name>'."""
-    env = dict(os.environ)
-    db = os.environ.get("TORRENTGUARD_CLAMDB")
+def _clamav_command(clamscan: str) -> list[str]:
     cmd = [clamscan, "--no-summary", "--stdout", "--infected"]
     vendored = vendored_root(clamscan)
+    env_db = None
     if vendored is not None:
-        env["LD_LIBRARY_PATH"] = os.path.join(vendored, "usr", "lib") + (
-            ":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
-        if not db:
-            candidate = os.path.join(vendored, "db")
-            if os.path.isdir(candidate):
-                db = candidate
-    if db:
+        certs = os.path.join(vendored, "etc", "clamav", "certs")
+        if os.path.isdir(certs):
+            cmd.append("--cvdcertsdir=" + certs)
+        env_db = os.path.join(vendored, "db")
+    db = os.environ.get("TORRENTGUARD_CLAMDB") or env_db
+    if db and os.path.isdir(db):
         cmd += ["--database", db]
-    cmd.append(path)
+    return cmd
+
+
+def _clamav_env(clamscan: str) -> dict:
+    env = dict(os.environ)
+    vendored = vendored_root(clamscan)
+    if vendored is not None:
+        lib = os.path.join(vendored, "usr", "lib")
+        env["LD_LIBRARY_PATH"] = lib + (
+            ":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+    return env
+
+
+def clamav_scan_paths(paths: list[str], clamscan: str, timeout: float,
+                      chunk: int = 250) -> dict[str, str]:
+    """Scan many files in as few ClamAV runs as possible.
+
+    Loading a 100 MB signature database costs seconds, so batching matters:
+    one `clamscan` call for the whole download instead of one per file.
+    """
+    results: dict[str, str] = {}
+    for start in range(0, len(paths), chunk):
+        batch = paths[start:start + chunk]
+        cmd = _clamav_command(clamscan) + batch
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=timeout,
+                                  env=_clamav_env(clamscan), check=False)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        out = (proc.stdout + proc.stderr).decode("utf-8", "replace")
+        for line in out.splitlines():
+            if "FOUND" not in line or ": " not in line:
+                continue
+            pathpart, _, sigpart = line.rpartition(": ")
+            name = sigpart.replace("FOUND", "").strip()
+            results[os.path.abspath(pathpart)] = f"infected: {name}"[:120]
+        # With --infected, clean files print nothing at all; and a single
+        # detection makes the exit code 1.  So "not listed" means clean
+        # whenever the run itself succeeded (0 = clean, 1 = infected found).
+        if proc.returncode in (0, 1):
+            for path in batch:
+                key = os.path.abspath(path)
+                if key not in results:
+                    results[key] = "clean"
+    return results
+
+
+def _clamav_scan(path: str, clamscan: str, timeout: float) -> str:
+    """Return '', 'clean', or 'infected: <name>' for one file."""
+    cmd = _clamav_command(clamscan) + [path]
     try:
         proc = subprocess.run(cmd, capture_output=True, timeout=timeout,
-                              env=env, check=False)
+                              env=_clamav_env(clamscan), check=False)
     except (OSError, subprocess.SubprocessError):
         return ""
     out = (proc.stdout + proc.stderr).decode("utf-8", "replace")
@@ -301,7 +353,8 @@ def _archive_findings(path: str, policy: Policy) -> list[str]:
 
 
 def scan_file(path: str, relpath: str, policy: Policy, *,
-              clamscan: str | None = None) -> Verdict:
+              clamscan: str | None = None,
+              clamav_note: str | None = None) -> Verdict:
     """Assess one file. Never follows symlinks, never executes anything."""
     findings: list[str] = []
     escalate = False          # set only by rules that genuinely mean "dangerous"
@@ -377,12 +430,14 @@ def scan_file(path: str, relpath: str, policy: Policy, *,
         risk = Risk.DANGER
 
     clam_note = ""
-    if clamscan and size > 0:
+    if clamav_note is not None:
+        clam_note = clamav_note
+    elif clamscan and size > 0:
         clam_note = _clamav_scan(path, clamscan, policy.clamav_timeout)
-        if clam_note.startswith("infected"):
-            risk = Risk.DANGER
-            escalate = True
-            findings.append(f"ClamAV detected {clam_note.split(':', 1)[-1].strip()}")
+    if clam_note.startswith("infected"):
+        risk = Risk.DANGER
+        escalate = True
+        findings.append(f"ClamAV detected {clam_note.split(':', 1)[-1].strip()}")
 
     verdict = Verdict(
         relpath=relpath, size=size, risk=int(risk),
@@ -498,9 +553,17 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
                 path = os.path.join(dirpath, name)
                 entries.append((path, os.path.relpath(path, root)))
 
+    clam_notes: dict[str, str] = {}
+    if clamscan:
+        regular = [p for p, _ in entries if os.path.isfile(p)
+                   and not os.path.islink(p)]
+        if regular:
+            clam_notes = clamav_scan_paths(regular, clamscan, policy.clamav_timeout)
     total = len(entries)
     for index, (path, relpath) in enumerate(entries):
-        verdict = scan_file(path, relpath, policy, clamscan=clamscan)
+        note = clam_notes.get(os.path.abspath(path))
+        verdict = scan_file(path, relpath, policy, clamscan=clamscan,
+                            clamav_note=note)
         apply_policy(root, verdict, path, policy)
         report.verdicts.append(verdict)
         if progress is not None:

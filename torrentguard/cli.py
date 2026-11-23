@@ -223,6 +223,9 @@ def cmd_download(args: argparse.Namespace) -> int:
         bind_address=bind,
         require_vpn=bool(vpn_guard),
         announce_interval=args.announce_interval,
+        announce_port=args.announce_port,
+        resume=not args.no_resume,
+        recheck=args.recheck,
         read_timeout=args.read_timeout,
     )
     store = Storage(meta, download_dir, selection=selection)
@@ -412,7 +415,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_dl.add_argument("--stop-after", type=int, default=None,
                       metavar="BYTES", help="stop once this much is verified")
     p_dl.add_argument("--quiet", action="store_true")
+    p_dl.add_argument("--no-resume", action="store_true",
+                      help="ignore pieces verified in an earlier run")
+    p_dl.add_argument("--recheck", action="store_true",
+                      help="re-hash files already on disk instead of trusting "
+                           "the saved progress")
     p_dl.add_argument("--announce-interval", type=int, default=900)
+    p_dl.add_argument("--announce-port", type=int, default=0,
+                      help="port to advertise to trackers (nothing listens on "
+                           "it; some trackers dislike 0)")
     p_dl.add_argument("--read-timeout", type=float, default=90.0)
     p_dl.add_argument("--resume-state", default=None, help=argparse.SUPPRESS)
     p_dl.set_defaults(func=cmd_download)

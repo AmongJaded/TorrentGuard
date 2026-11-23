@@ -14,15 +14,16 @@ from torrentguard import metainfo          # noqa: E402
 from helpers import BasePeer               # noqa: E402
 
 
-async def main(torrent_path: str, payload_path: str) -> None:
+async def main(torrent_path: str, payload_path: str, delay: float = 0.0) -> None:
     meta = metainfo.read_torrent_file(torrent_path)
     with open(payload_path, "rb") as fh:
         payload = fh.read()
-    peer = BasePeer(meta, payload)
+    peer = BasePeer(meta, payload, block_delay=delay)
     await peer.start()
     print(f"PORT {peer.port}", flush=True)
     await asyncio.Event().wait()
 
 
 if __name__ == "__main__":
-    asyncio.run(main(sys.argv[1], sys.argv[2]))
+    asyncio.run(main(sys.argv[1], sys.argv[2],
+                     float(sys.argv[3]) if len(sys.argv) > 3 else 0.0))

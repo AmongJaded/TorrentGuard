@@ -5,9 +5,14 @@ import unittest
 
 from torrentguard import metainfo, mktorrent, wire
 from torrentguard.engine import Engine, EngineConfig, make_peer_id
+from torrentguard import storage
 from torrentguard.storage import Storage
 
-from helpers import (BasePeer, ChokingPeer, CorruptPeer, UnsolicitedPeer)
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+
+from helpers import (BasePeer, ChokingPeer, CorruptPeer, FlakyPeer,
+                     UnsolicitedPeer)
 
 
 def torrent_with_files(files, name="demo", piece_length=16384,
@@ -117,6 +122,109 @@ class TestEngineDownload(unittest.IsolatedAsyncioTestCase):
     async def test_config_refuses_upload(self):
         with self.assertRaises(Exception):
             EngineConfig(download_dir="/tmp/x", upload_enabled=True)
+
+
+class TestResume(unittest.IsolatedAsyncioTestCase):
+    async def test_completed_download_is_remembered(self):
+        payload = os.urandom(60_000)
+        meta, _ = torrent_with_files([(["f.bin"], payload)])
+        peer = BasePeer(meta, payload)
+        await start_peer(peer)
+        tmp = tempfile.mkdtemp(prefix="tg-resume1-")
+        try:
+            e1 = Engine(meta, cfg(tmp), store=Storage(meta, tmp))
+            e1.add_peer_hint("127.0.0.1", peer.port)
+            snap1 = await asyncio.wait_for(e1.run(), timeout=30)
+            self.assertTrue(snap1["complete"], snap1)
+            # second run, no peers at all: must come up complete from state
+            e2 = Engine(meta, cfg(tmp, no_peers_timeout=2), store=Storage(meta, tmp))
+            snap2 = await asyncio.wait_for(e2.run(), timeout=15)
+            self.assertTrue(snap2["complete"], snap2)
+            self.assertEqual(snap2["resumed_pieces"], snap2["pieces_total"])
+        finally:
+            await peer.stop()
+
+    async def test_partial_download_resumes(self):
+        """A previous run's verified pieces must not be downloaded again."""
+        payload = os.urandom(12 * 16384)
+        meta, _ = torrent_with_files([(["f.bin"], payload)])
+        tmp = tempfile.mkdtemp(prefix="tg-resume2-")
+        # simulate a half-finished earlier run, deterministically
+        first = Storage(meta, tmp)
+        first.prepare()
+        for index in range(4):
+            start = index * meta.piece_length
+            first.write_piece(index, payload[start:start + meta.piece_size(index)])
+        storage.save_state(tmp, meta, {0, 1, 2, 3}, first.selection)
+        first.close()
+
+        peer = BasePeer(meta, payload)
+        await start_peer(peer)
+        try:
+            store = Storage(meta, tmp)
+            engine = Engine(meta, cfg(tmp), store=store)
+            engine.add_peer_hint("127.0.0.1", peer.port)
+            snap = await asyncio.wait_for(engine.run(), timeout=30)
+            self.assertTrue(snap["complete"], snap)
+            self.assertEqual(snap["resumed_pieces"], 4)
+            self.assertLess(snap["downloaded"], len(payload))
+            self.assertEqual(snap["verified"], len(payload))
+            with open(meta.files[0].local_path(tmp), "rb") as fh:
+                self.assertEqual(fh.read(), payload)
+        finally:
+            await peer.stop()
+
+    async def test_selection_change_invalidates_state(self):
+        payload = os.urandom(40_000)
+        meta, _ = torrent_with_files([(["a.bin"], payload[:20000]),
+                                      (["b.bin"], payload[20000:])])
+        peer = BasePeer(meta, payload)
+        await start_peer(peer)
+        tmp = tempfile.mkdtemp(prefix="tg-resume3-")
+        try:
+            e1 = Engine(meta, cfg(tmp), store=Storage(meta, tmp, selection=[True, True]))
+            e1.add_peer_hint("127.0.0.1", peer.port)
+            await asyncio.wait_for(e1.run(), timeout=30)
+            e2 = Engine(meta, cfg(tmp), store=Storage(meta, tmp, selection=[True, False]))
+            e2.add_peer_hint("127.0.0.1", peer.port)
+            snap = await asyncio.wait_for(e2.run(), timeout=30)
+            self.assertTrue(snap["complete"], snap)
+            self.assertEqual(snap["resumed_pieces"], 0)
+        finally:
+            await peer.stop()
+
+
+class TestEndgame(unittest.IsolatedAsyncioTestCase):
+    async def test_piece_orphaned_by_dead_peer_is_finished(self):
+        """Regression: a peer dying mid-piece must not strand that piece."""
+        payload = os.urandom(2 * 65536)
+        meta, _ = torrent_with_files([(["f.bin"], payload)], piece_length=65536)
+        flaky = FlakyPeer(meta, payload)
+        seeder = BasePeer(meta, payload)
+        await flaky.start()
+        await seeder.start()
+        tmp = tempfile.mkdtemp(prefix="tg-orphan-")
+        try:
+            engine = Engine(meta, cfg(tmp, no_peers_timeout=15, pipeline=1),
+                            store=Storage(meta, tmp))
+            engine.add_peer_hint("127.0.0.1", flaky.port)
+            task = asyncio.create_task(engine.run())
+            # wait until the flaky peer has delivered a block and died
+            for _ in range(400):
+                if flaky.served >= 1 and not engine.peers:
+                    break
+                await asyncio.sleep(0.02)
+            self.assertGreaterEqual(flaky.served, 1)
+            await flaky.stop()
+            engine.add_peer_hint("127.0.0.1", seeder.port)
+            snap = await asyncio.wait_for(task, timeout=40)
+            self.assertTrue(snap["complete"], snap)
+            with open(meta.files[0].local_path(tmp), "rb") as fh:
+                self.assertEqual(fh.read(), payload)
+            self.assertEqual(snap["uploaded"], 0)
+        finally:
+            await flaky.stop()
+            await seeder.stop()
 
 
 class TestHostilePeers(unittest.IsolatedAsyncioTestCase):

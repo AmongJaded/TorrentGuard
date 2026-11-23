@@ -20,11 +20,15 @@ import bisect
 import errno
 import hashlib
 import os
+import time
 from dataclasses import dataclass
 
 from .metainfo import FileEntry, MetaInfo, TorrentError
 
-__all__ = ["Storage", "StorageError", "PieceSpan"]
+STATE_DIRNAME = ".torrentguard-state"
+
+__all__ = ["Storage", "StorageError", "PieceSpan", "load_state", "save_state",
+           "clear_state", "selection_signature"]
 
 
 class StorageError(RuntimeError):
@@ -239,3 +243,95 @@ class Storage:
                     os.unlink(path)
             except OSError:
                 pass
+
+
+# --------------------------------------------------------------------------
+# Resume state
+# --------------------------------------------------------------------------
+
+def selection_signature(selection: list[bool]) -> str:
+    return "".join("1" if s else "0" for s in selection)
+
+
+def _state_dir(download_dir: str) -> str:
+    path = os.path.join(download_dir, STATE_DIRNAME)
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    return path
+
+
+def state_path(download_dir: str, info_hash_hex: str) -> str:
+    return os.path.join(_state_dir(download_dir), f"{info_hash_hex}.json")
+
+
+def save_state(download_dir: str, meta: MetaInfo, verified: set[int],
+               selection: list[bool]) -> None:
+    """Persist which pieces are already verified, for resuming later."""
+    import json
+    payload = {
+        "info_hash": meta.info_hash_hex,
+        "name": meta.name,
+        "piece_length": meta.piece_length,
+        "piece_count": meta.piece_count,
+        "selection": selection_signature(selection),
+        "verified": sorted(verified),
+        "files": [{"path": "/".join(f.path), "length": f.length}
+                  for f in meta.files],
+        "updated": time.time(),
+    }
+    path = state_path(download_dir, meta.info_hash_hex)
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def load_state(download_dir: str, meta: MetaInfo,
+               selection: list[bool]) -> set[int]:
+    """Return the verified pieces from a previous run, if they still apply."""
+    import json
+    path = state_path(download_dir, meta.info_hash_hex)
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    if data.get("info_hash") != meta.info_hash_hex:
+        return set()
+    if data.get("piece_length") != meta.piece_length:
+        return set()
+    if data.get("piece_count") != meta.piece_count:
+        return set()
+    if data.get("selection") != selection_signature(selection):
+        return set()
+    verified = data.get("verified")
+    if not isinstance(verified, list) or not verified:
+        return set()
+    # the files on disk must still be the size we expect
+    for index, entry in enumerate(meta.files):
+        if not selection[index]:
+            continue
+        path_on_disk = entry.local_path(download_dir)
+        try:
+            size = os.stat(path_on_disk).st_size
+        except OSError:
+            return set()
+        if size != entry.length:
+            return set()
+    out: set[int] = set()
+    for item in verified:
+        if isinstance(item, int) and 0 <= item < meta.piece_count:
+            out.add(item)
+    return out
+
+
+def clear_state(download_dir: str, meta: MetaInfo) -> None:
+    try:
+        os.unlink(state_path(download_dir, meta.info_hash_hex))
+    except OSError:
+        pass

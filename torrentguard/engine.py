@@ -60,11 +60,14 @@ class EngineConfig:
     read_timeout: float = 90.0
     request_timeout: float = 45.0
     announce_interval: int = 900
+    announce_port: int = 0        # informational only: nothing listens
     numwant: int = 100
     bind_address: str | None = None      # VPN interface IP; None = default route
     require_vpn: bool = False
     upload_enabled: bool = False         # invariant: must stay False
     announce_complete: bool = True
+    resume: bool = True           # reuse pieces verified in an earlier run
+    recheck: bool = False         # re-hash everything on disk instead of trusting state
     no_peers_timeout: float = 90.0
     no_progress_timeout: float = 120.0
     report_interval: float = 0.5
@@ -148,6 +151,7 @@ class Engine:
             "peers_known": 0,
             "choked": 0,
             "stalled_steals": 0,
+            "resumed_pieces": 0,
         }
         self._rate_samples: deque[tuple[float, int]] = deque(maxlen=40)
         self._started_at = time.monotonic()
@@ -219,6 +223,7 @@ class Engine:
             "stopped": self.stopped.is_set(),
             "download_dir": self.cfg.download_dir,
             "trackers": len(self.meta.trackers),
+            "resumed_pieces": self.stats["resumed_pieces"],
         }
 
     def _current_rate(self) -> float:
@@ -232,13 +237,23 @@ class Engine:
 
     # -- piece selection -------------------------------------------------
     def pick_piece(self, peer_have: set[int]) -> int | None:
+        # An incomplete job whose peer vanished must become available again,
+        # otherwise one peer disconnecting mid-piece strands that piece
+        # forever (observed on a real 11k-piece torrent: 11158/11159 and a
+        # permanent stall).  Prefer such jobs because they already hold data.
+        for index, job in self.jobs.items():
+            if job.peer is None and index not in self.have and index in peer_have:
+                return index
         best: int | None = None
         best_avail = 1 << 30
         for index in peer_have:
             if index in self.have or index not in self.wanted_set:
                 continue
-            if index in self.jobs:
-                continue
+            job = self.jobs.get(index)
+            if job is not None:
+                if job.peer is not None:
+                    continue                  # another peer is on it
+                return index
             avail = self.availability[index]
             if avail < best_avail:
                 best_avail = avail
@@ -250,8 +265,8 @@ class Engine:
     def _steal_stale_job(self) -> PieceJob | None:
         now = time.monotonic()
         candidates = [j for j in self.jobs.values()
-                      if j.peer is not None and not j.received
-                      and now - j.last_activity > 20.0]
+                      if j.index not in self.have
+                      and (j.peer is None or now - j.last_activity > 20.0)]
         if not candidates:
             return None
         job = min(candidates, key=lambda j: j.last_activity)
@@ -272,9 +287,13 @@ class Engine:
         if job is None:
             index = self.pick_piece(peer.have)
             if index is not None:
-                job = PieceJob(index, self.meta.piece_size(index), self.cfg.block_size)
+                job = self.jobs.get(index)
+                if job is None:
+                    job = PieceJob(index, self.meta.piece_size(index),
+                                   self.cfg.block_size)
+                    self.jobs[index] = job
                 job.peer = peer.key
-                self.jobs[index] = job
+                job.last_activity = time.monotonic()
                 peer.job_piece = index
             else:
                 remaining = len(self.wanted_set) - len(self.have)
@@ -381,6 +400,7 @@ class Engine:
             self.stopped.set()
             return self.snapshot()
         self.store.prepare()
+        self._load_resume()
         self.add_peer_hints(self._peer_hints)
         self._rate_samples.append((time.monotonic(), 0))
         tasks = [
@@ -394,21 +414,49 @@ class Engine:
                 try:
                     await asyncio.wait_for(tracker.announce_all(
                         self.meta.trackers, self.meta.info_hash, self.peer_id,
-                        port=0, uploaded=0,
+                        port=self.cfg.announce_port, uploaded=0,
                         downloaded=self.stats["downloaded"], left=0,
                         event="completed", timeout=8), timeout=12)
                 except Exception:
                     pass
         finally:
+            self._save_resume()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-            for conn in list(self.peers.values()):
-                await conn.close("session finished")
+            await asyncio.gather(
+                *(conn.close("session finished")
+                  for conn in list(self.peers.values())),
+                return_exceptions=True)
             self.store.close()
             if not self.done.is_set() and not self.error and self.stopped.is_set():
                 pass
         return self.snapshot()
+
+    def _load_resume(self) -> None:
+        if not self.cfg.resume and not self.cfg.recheck:
+            return
+        try:
+            if self.cfg.recheck:
+                verified = self.store.recheck(progress=None)
+            else:
+                verified = storage.load_state(self.cfg.download_dir, self.meta,
+                                              self.store.selection)
+        except Exception:
+            verified = set()
+        loaded = {i for i in verified if i in self.wanted_set}
+        if not loaded:
+            return
+        self.have |= loaded
+        self.stats["resumed_pieces"] = len(loaded)
+        self._check_complete()
+
+    def _save_resume(self) -> None:
+        try:
+            storage.save_state(self.cfg.download_dir, self.meta, self.have,
+                               self.store.selection)
+        except Exception:
+            pass
 
     async def _wait_finished(self) -> None:
         start = time.monotonic()
@@ -419,7 +467,10 @@ class Engine:
             if self.done.is_set() or self.stopped.is_set():
                 return
             now = time.monotonic()
-            if len(self.have) > last_pieces or self.stats["downloaded"] > last_bytes:
+            # Only a newly verified piece counts as progress.  Counting raw
+            # bytes lets a trickling or duplicate-sending peer defeat the
+            # stall guard forever.
+            if len(self.have) > last_pieces:
                 last_pieces = len(self.have)
                 last_bytes = self.stats["downloaded"]
                 last_progress = now
@@ -450,6 +501,8 @@ class Engine:
                     self.on_progress(self.snapshot())
                 except Exception:
                     pass
+            if int(now) % 15 == 0:
+                self._save_resume()
             await asyncio.sleep(self.cfg.report_interval)
 
     # -- trackers --------------------------------------------------------
@@ -464,7 +517,8 @@ class Engine:
                     return
             results = await tracker.announce_all(
                 self.meta.trackers, self.meta.info_hash, self.peer_id,
-                port=0, uploaded=0, downloaded=self.stats["downloaded"],
+                port=self.cfg.announce_port, uploaded=0,
+                downloaded=self.stats["downloaded"],
                 left=self.left(), event=event, numwant=self.cfg.numwant)
             event = ""
             wait = 900.0
@@ -666,6 +720,12 @@ class PeerConn:
             self.choked = True
             engine.stats["choked"] += 1
             self.pending.clear()
+            if self.job_piece is not None:
+                job = engine.jobs.get(self.job_piece)
+                if job is not None and job.peer == self.key:
+                    job.peer = None
+                    job.in_flight.clear()
+                self.job_piece = None
             return
         if mid == wire.MSG_UNCHOKE:
             self.choked = False
@@ -767,7 +827,7 @@ class PeerConn:
         if self.writer is not None:
             try:
                 self.writer.close()
-                await asyncio.wait_for(self.writer.wait_closed(), timeout=3)
+                await asyncio.wait_for(self.writer.wait_closed(), timeout=1)
             except Exception:
                 pass
         if reason:

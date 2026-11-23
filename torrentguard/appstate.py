@@ -49,6 +49,7 @@ class Settings:
     read_timeout: float = 90.0
     no_peers_timeout: float = 90.0
     peer_hints: list[tuple[str, int]] = field(default_factory=list)
+    recheck: bool = False
 
 
 @dataclass(slots=True)
@@ -106,6 +107,7 @@ class AppState:
         self._lock = threading.Lock()
         self._cancel_requested = False
         self._audit: dict = {}
+        self._audit_at = 0.0
         self.on_change = None
         self.refresh_audit()
 
@@ -128,7 +130,12 @@ class AppState:
     def busy(self) -> bool:
         return self.phase in (Phase.DOWNLOADING, Phase.SCANNING)
 
-    def refresh_audit(self) -> None:
+    def refresh_audit(self, force: bool = True) -> None:
+        """Re-read interfaces/listeners, but not on every UI repaint."""
+        now = time.monotonic()
+        if not force and now - self._audit_at < 2.0:
+            return
+        self._audit_at = now
         try:
             self._audit = netshield.audit(require_vpn=self.settings.require_vpn,
                                           vpn_iface=self.settings.vpn_iface)
@@ -140,7 +147,7 @@ class AppState:
     def badges(self) -> list[tuple[str, bool]]:
         """(label, is_good) chips for the header."""
         clam = guard.find_clamscan()
-        self.refresh_audit()
+        self.refresh_audit(force=False)
         vpn_ok = self._audit.get("vpn_ok", True)
         vpn_label = "VPN: off" if not self.settings.vpn_iface else (
             f"VPN: {self.settings.vpn_iface}" if vpn_ok
@@ -308,6 +315,10 @@ class AppState:
     async def _run_async(self) -> None:
         assert self.meta is not None
         self._loop = asyncio.get_running_loop()
+        if self._cancel_requested:
+            self.phase = Phase.CANCELLED
+            self._changed()
+            return
         settings = self.settings
         os.makedirs(settings.download_dir, exist_ok=True)
         bind = None
@@ -339,6 +350,7 @@ class AppState:
             announce_interval=settings.announce_interval,
             read_timeout=settings.read_timeout,
             no_peers_timeout=settings.no_peers_timeout,
+            recheck=settings.recheck,
         )
         engine = Engine(self.meta, cfg, store=store, vpn_check=vpn_guard)
         if settings.peer_hints:

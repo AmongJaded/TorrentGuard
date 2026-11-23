@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import struct
 
 from torrentguard import wire
@@ -10,9 +11,11 @@ from torrentguard.metainfo import MetaInfo
 
 
 class BasePeer:
-    def __init__(self, meta: MetaInfo, payload: bytes) -> None:
+    def __init__(self, meta: MetaInfo, payload: bytes,
+                 block_delay: float = 0.0) -> None:
         self.meta = meta
         self.payload = payload
+        self.block_delay = block_delay
         self.server: asyncio.AbstractServer | None = None
         self.port = 0
         self.received_ids: list[int] = []
@@ -26,6 +29,7 @@ class BasePeer:
         self.connections = 0
         self._conns: list[asyncio.StreamWriter] = []
         self._tasks: list[asyncio.Task] = []
+        self.my_peer_id = (b"-SD0001-" + os.urandom(6).hex().encode())[:20]
 
     async def start(self) -> None:
         self.server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
@@ -58,7 +62,7 @@ class BasePeer:
                 writer.close()
                 return
             writer.write(wire.build_handshake(
-                self.meta.info_hash, b"-SD0001-" + b"a" * 12))
+                self.meta.info_hash, self.my_peer_id))
             await self.on_connected(writer)
             await writer.drain()
             await self._serve(reader, writer)
@@ -107,6 +111,8 @@ class BasePeer:
                 writer.write(wire.msg_piece(index, begin, data))
                 self.served_blocks += 1
                 await writer.drain()
+                if self.block_delay:
+                    await asyncio.sleep(self.block_delay)
 
     # -- convenience -----------------------------------------------------
     @property
@@ -139,6 +145,35 @@ class UnsolicitedPeer(BasePeer):
         await asyncio.sleep(0.2)
         writer.write(wire.msg_piece(0, 0, b"\x00" * 1024))
         await writer.drain()
+
+
+class FlakyPeer(BasePeer):
+    """Serves exactly one block, then drops the connection (peer dies mid-piece)."""
+
+    def __init__(self, meta: MetaInfo, payload: bytes) -> None:
+        super().__init__(meta, payload)
+        self.served = 0
+
+    async def _serve(self, reader: asyncio.StreamReader,
+                     writer: asyncio.StreamWriter) -> None:
+        while True:
+            length_raw = await reader.readexactly(4)
+            (length,) = struct.unpack(">I", length_raw)
+            if length == 0:
+                continue
+            body = await reader.readexactly(length)
+            msg = wire.decode(length, body)
+            if msg is None:
+                continue
+            self.received_ids.append(msg.msg_id)
+            if msg.msg_id != wire.MSG_REQUEST:
+                continue
+            index, begin, ln = wire.parse_request(msg.payload)
+            writer.write(wire.msg_piece(index, begin, self.block_data(index, begin, ln)))
+            await writer.drain()
+            self.served += 1
+            break
+        writer.close()          # abrupt disconnect: the client keeps a partial piece
 
 
 class ChokingPeer(BasePeer):

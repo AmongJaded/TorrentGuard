@@ -33,6 +33,7 @@ codebase is ~4,000 lines you can read.
 | **Information leaking through the app itself** | No environment proxies, no redirects, no DHT broadcasting, no persistent client fingerprint (peer id rotates every session). |
 | **IP leak when you use a VPN** | Optional VPN binding: outbound sockets are bound to the VPN interface's address and the session **fails closed** if the interface disappears. |
 | **Accidental execution later** | Every downloaded file is created `0600`; execute bits are stripped after the scan; quarantined files are `0000`. |
+| **Known malware** | Optional ClamAV integration (one batched pass per download, works with a root-less vendored engine — see below). |
 | **Symlinks planted by a torrent** | Writes use `O_NOFOLLOW`; symlinks in the download are removed and reported. |
 
 ## What it can *not* do (read this)
@@ -75,12 +76,21 @@ To add a menu entry and desktop shortcut:
 
 ## The desktop app
 
-* Open a `.torrent` (button or drag the path in).
+![TorrentGuard preflight window](docs/screenshots/preflight.png)
+
+* Open a `.torrent` (button or type/paste the path).
 * You get a **preflight**: every file with a `safe` / `warn` / **`BLOCK`** badge
   *before* anything downloads. Click a row to include or exclude it.
 * `Download now` — progress, peers, rate, ETA, plus a log.
 * When it finishes it scans the folder, quarantines anything dangerous, strips
   execute bits, and writes a JSON report.
+* Interrupted downloads **resume**: verified pieces are recorded in
+  `.torrentguard-state/` and reused next time (`--recheck` re-hashes the files
+  instead of trusting that record).
+
+| Downloading | Finished (scan result included) |
+|---|---|
+| ![in progress](docs/screenshots/downloading.png) | ![complete](docs/screenshots/complete.png) |
 
 ## Command line
 
@@ -97,6 +107,12 @@ torrentguard download pack.torrent --only-ext mp4,mkv,flac
 # refuse to run unless a VPN interface is up, and bind to it
 torrentguard download x.torrent --vpn wg0 --require-vpn
 
+# resume is automatic; --recheck re-hashes what is already on disk
+torrentguard download big.torrent --recheck
+
+# add a tracker when the torrent's own tracker is dead
+torrentguard download old.torrent --tracker udp://tracker.opentrackr.org:1337/announce
+
 # scan an existing folder and quarantine dangerous files
 torrentguard scan ~/Downloads/TorrentGuard
 
@@ -110,13 +126,26 @@ torrentguard create ~/Videos/MyFilm
 Exit codes: `0` ok, `1` error/refused, `2` finished but something was
 quarantined or the download was incomplete.
 
-## ClamAV (optional, recommended)
+## ClamAV (included, no root needed)
 
-If a `clamscan` binary is on `PATH` it is used on every file automatically.
-`tools/install_clamav.sh` can fetch a self-contained copy into `vendor/` (no
-root, kept outside your system) — see that script for details.
+```bash
+./tools/install_clamav.sh      # ~300 MB: engine + signature databases
+python3 -m torrentguard doctor # should now print "OK ClamAV engine"
+```
 
-The scanner is additive: the type firewall and quarantine work without it.
+This unpacks the official ClamAV package into `vendor/clamav` and downloads the
+signature databases straight from `database.clamav.net` — nothing is installed
+system-wide and no root is used. (On this machine `/` is read-only and there is
+no `apt`, which is exactly why the app vendors the engine instead of demanding
+a system package.)
+
+The whole download is scanned in **one** ClamAV pass (loading 100 MB of
+signatures costs seconds, so batching matters): measured **7.4 s for 41 files**
+versus ~280 s file-by-file. Anything ClamAV flags is quarantined at mode
+`0000`, whatever its name says.
+
+If no ClamAV is present the type firewall and quarantine still work; the
+scanner is additive. Set `TORRENTGUARD_DISABLE_CLAMAV=1` to force it off.
 
 ---
 
@@ -134,6 +163,7 @@ torrentguard/
   engine.py      asyncio peer engine: scheduler, SHA-1 verify, strikes
   guard.py       post-download inspection, quarantine, reports, ClamAV bridge
   netshield.py   interface/VPN detection, no-listener proof, audit
+  mktorrent.py   writes .torrent files (used by tests and `torrentguard create`)
   appstate.py    UI-independent application logic (fully tested)
   gui.py         tkinter renderer over appstate
   cli.py         command line interface
@@ -154,13 +184,15 @@ The engine's invariants are enforced in code, not just documented:
 python3 -m unittest discover -s tests -v
 ```
 
-~110 tests, hermetic by default: they build real `.torrent` files, run a real
+133 tests, hermetic by default: they build real `.torrent` files, run a real
 seeder over loopback, and assert byte-exact downloads, zero uploads, quarantine
 behaviour, hostile-metadata rejection, tracker parsing (against local HTTP and
 UDP trackers) and interface/VPN detection. No network access is needed.
 
-Verified live against a real swarm: Fedora Workstation, 80 peers, 21.5 MB/s,
-332 pieces verified, 0 bytes uploaded.
+Verified live against a real swarm: **Fedora Workstation 45, 2.72 GiB,
+11 159 pieces, 80 peers, 21.5 MB/s, 0 bytes uploaded**, and the resulting ISO's
+SHA-256 is byte-identical to Fedora's published checksum. Details, commands and
+the two real bugs that this test found are in [docs/VERIFIED.md](docs/VERIFIED.md).
 
 ## Legal
 

@@ -9,6 +9,9 @@ from torrentguard import guard
 from torrentguard.guard import Policy, scan_download, scan_file
 from torrentguard.signatures import Risk
 
+import os as _os
+_os.environ.setdefault("TORRENTGUARD_DISABLE_CLAMAV", "1")
+
 
 def write(path: str, data: bytes, mode: int = 0o644) -> str:
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -124,6 +127,13 @@ class TestClamAV(unittest.TestCase):
         v = scan_file(self.target, "suspect.bin", policy, clamscan=self.fake)
         self.assertEqual(v.risk, int(Risk.DANGER))
         self.assertTrue(v.clamav.startswith("infected"), v.clamav)
+
+    def test_batch_note_escalates_to_danger(self):
+        # the batched scan_download() path passes the verdict in, not a binary
+        verdict = scan_file(self.target, "suspect.txt", Policy(),
+                            clamav_note="infected: Some.Signature")
+        self.assertEqual(verdict.risk, int(Risk.DANGER))
+        self.assertTrue(any("ClamAV detected" in r for r in verdict.reasons))
 
     def test_clean_result(self):
         clean = os.path.join(self.tmp, "cleanclam")

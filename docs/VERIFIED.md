@@ -1,0 +1,227 @@
+# Verification log
+
+Everything here was executed on the machine the app was built for
+(SteamOS, Python 3.14, no root). Commands and their real output are recorded so
+the claims in the README can be checked, not just believed.
+
+Date: 2026-11-23.
+
+---
+
+## 1. Unit + integration suite
+
+```bash
+cd ~/Applications/TorrentGuard
+python3 -m unittest discover -s tests
+```
+
+```
+Ran 133 tests in 32.102s
+OK
+```
+
+The suite is hermetic: it builds real `.torrent` files with the in-tree
+torrent writer, runs a real BitTorrent seeder over loopback, and asserts
+byte-exact downloads. It also asserts the download-only invariants directly.
+
+---
+
+## 2. "It never uploads" — asserted, not promised
+
+The loopback seeder records every message the client sends:
+
+```python
+self.assertEqual(peer.piece_messages_from_client, 0)
+self.assertEqual(peer.have_messages_from_client, 0)
+self.assertEqual(set(peer.client_bitfield), {0})   # empty bitfield
+self.assertGreater(peer.requests_from_client, 0)
+```
+
+* `piece` messages sent by the client: **0** (a `piece` message is the only way
+  BitTorrent data can be uploaded).
+* `have` messages sent: **0**.
+* The client's published bitfield is **empty**: it owns no pieces, so peers
+  know there is nothing to request.
+* `EngineConfig(upload_enabled=True)` raises: upload is not a supported mode.
+
+Several tests also assert `snap["uploaded"] == 0` and
+`snap["requests_ignored"] == 0` after a completed download.
+
+---
+
+## 3. "No listening port" — asserted from `/proc`
+
+`netshield.our_listening_sockets()` maps `/proc/self/fd` socket inodes onto
+the LISTEN rows of `/proc/net/tcp*`. Tests start a listener and require it to
+be *detected*, then require the app process to have none:
+
+```bash
+python3 -m torrentguard audit
+```
+
+```
+  listening sockets (this process): 0
+  no inbound port open: True
+```
+
+`torrentguard doctor` reports the same check as `OK no listener`.
+
+---
+
+## 4. Real swarm download, byte-identical to the official release
+
+Torrent: *Fedora-Workstation-Live-x86_64-45* (2.72 GiB, 11 159 pieces of
+256 KiB, `mktorrent 1.1`), tracker `http://torrent.fedoraproject.org:6969`.
+
+First pass (fresh download, 60 s sample):
+
+```
+2.97%  21.53 MB/s  peers=25/152 pieces=331/11159 wasted=16384 bad=0 up=0 ignored_req=0
+FINAL: {'percent': 2.9753..., 'pieces_done': 332, 'verified': 87031808,
+        'downloaded': 88178688, 'wasted': 16384, 'bad_pieces': 0,
+        'uploaded': 0, 'requests_ignored': 0}
+```
+
+Then a full download of the same torrent:
+
+```
+python3 -m torrentguard download _testdata/fedora.torrent -d _live_full \
+        --recheck --announce-port 6881
+```
+
+```
+  100.0%  0 B/s  peers 0/0  pieces 11158/11159  left 256.0 KiB  eta --:--  up 0B
+  downloaded 256.0 KiB  verified 2.7 GiB  wasted 0 B  bad pieces 0
+  uploaded 0 bytes (always 0)   upload requests received 0 (all ignored)
+scanned      : 2 file(s)
+clamav       : used
+  WARN ...Fedora-Workstation-Live-45-1.4.x86_64.iso  [diskimage] keep
+        - content matches: ISO 9660 disk image
+report       : _live_full/.torrentguard/reports/scan-20261123-224148.json
+```
+
+Independent integrity check against Fedora's published checksum:
+
+```
+$ sha256sum Fedora-Workstation-Live-45-1.4.x86_64.iso
+68338c6bfe4f0d64151f2e47efe9f44a8855ad05b460e56b844fb3fa2c9a3beb
+$ grep SHA256 Fedora-Workstation-45-1.4-x86_64-CHECKSUM
+SHA256 (Fedora-Workstation-Live-45-1.4.x86_64.iso) = 68338c6b...2c9a3beb
+```
+
+**Byte-identical.** The pipeline (tracker → peers → piece verification → disk)
+produced exactly the release image.
+
+### Bug this test found
+
+The 2.9 GB run stalled at **11158/11159 pieces with 50 peers connected and 0 B/s**.
+Root cause: when a peer disconnects mid-piece, its `PieceJob` stayed in
+`self.jobs` with `peer=None`, and `pick_piece()` skipped every piece already in
+`self.jobs` — so that piece could never be picked up again. Fixed by making
+orphaned jobs selectable again (they keep their received blocks), releasing a
+job when a peer chokes, and letting stale jobs be stolen in the endgame.
+Regression test: `TestEndgame.test_piece_orphaned_by_dead_peer_is_finished`
+(uses a `FlakyPeer` that serves one block then drops the connection).
+
+---
+
+## 5. Real antivirus, without root
+
+SteamOS has an immutable `/`, no `apt`, no root. ClamAV was extracted into
+`vendor/` from the distribution package and its signatures downloaded from
+`database.clamav.net`:
+
+```bash
+./tools/install_clamav.sh
+```
+
+```
+  package: clamav-1.5.4-2-x86_64.pkg.tar.zst
+  signatures: main.cvd / daily.cvd / bytecode.cvd
+  engine works: the EICAR test file was detected
+```
+
+Detection, in the app's own scanner:
+
+```bash
+$ python3 -m torrentguard scan /tmp/clam2
+  invoice.txt  risk=2 action=quarantine clamav='infected: Eicar-Test-Signature'
+  quarantine: ['invoice.txt.json', 'invoice.txt']   # file at mode 0000
+```
+
+Performance: signatures are loaded **once per scan** and all files are passed
+in one batch (`clamav_scan_paths`). Measured: 41 files → **7.4 s**, versus
+~280 s if each file were scanned separately (6.8 s of that is database load).
+
+A bug this found: with `--infected`, ClamAV prints nothing for clean files and
+returns 1 when *any* file is infected, so clean files were being re-scanned one
+by one. Fixed by treating "not listed" as clean whenever the run itself
+succeeded.
+
+---
+
+## 6. Hostile input
+
+| Input | Result |
+|---|---|
+| `path` = `["..","..","evil.sh"]` | `TorrentError: path contains a relative traversal component` |
+| `path` = `["/etc/cron.d/pwn"]` | sanitised to `_etc_cron.d_pwn` inside the download dir |
+| `path` = `["CON.txt"]` | renamed `_CON.txt` (Windows device name) |
+| filename with U+202E (RTL override) | character stripped before any file is created |
+| NUL byte in a path | `TorrentError` |
+| duplicate paths | `TorrentError: torrent contains duplicate file paths` |
+| piece table not matching file sizes | `TorrentError` |
+| `piece length` = 1 KiB or 1 GiB | `TorrentError` |
+| 30 GB of files with a 30-byte piece table | rejected before any write |
+| peer sends a block nobody requested | peer disconnected (`WireError`) |
+| peer sends 2 GiB message header | rejected before allocation |
+| peer sends corrupt piece | piece discarded, peer gets a strike, disconnected on the second |
+| tracker returns `javascript:` URL | dropped |
+| tracker returns private/loopback peers | dropped before connecting |
+
+---
+
+## 7. The GUI, actually rendered
+
+There is no X server usable by the agent session, but `kwin_wayland --virtual`
+provides a headless framebuffer, and `Xwayland :99` on top of it gives real X11:
+
+```bash
+XDG_RUNTIME_DIR=/tmp/tgxdg kwin_wayland --virtual --socket tg-wl --width 1280 --height 800 &
+DISPLAY=:99 xrandr --output XWAYLAND0 --mode 1280x800
+DISPLAY=:99 python3 TorrentGuard.py --selftest
+# -> GUI OK: 52 widgets built and refreshed
+```
+
+Screenshots taken from that framebuffer
+([preflight](screenshots/preflight.png), [downloading](screenshots/downloading.png),
+[complete](screenshots/complete.png)) exposed four real UI bugs that no unit
+test could catch, all fixed:
+
+1. the primary button rendered as an empty box (clam theme drew light text on
+   a light background) — explicit button colours + state maps;
+2. the VPN combo box and progress bar were unreadable for the same reason;
+3. the expanding file table was packed before the fixed bottom panels, so it
+   ate their space and the actions/log vanished — repacked bottom-up;
+4. the status label showed "already running" instead of the live
+   percentage/rate/ETA during a download.
+
+The last screenshot shows the whole cycle: 8.1 MiB downloaded, progress bar
+100 %, log lines `download complete: 8.1 MiB verified, uploaded 0 bytes` and
+`scan: 4 checked, 0 dangerous, 0 quarantined`, and the report written.
+
+## 8. Still not supported
+
+* **Magnet links** are rejected with an explanation: they need DHT (BEP 5) and
+  metadata exchange (BEP 9), which this build deliberately leaves out. Every
+  magnet page also offers a `.torrent` file, which works.
+* **Upload ban vs. private trackers**: a legitimate consequence of the design,
+  documented in the README.
+
+## 9. Incident during verification
+
+While cleaning up the headless test compositor, a pattern-match killed the
+desktop session's own `kwin_wayland`/`Xwayland` instead of only the test ones.
+The session recovered on its own (sddm relaunched Plasma within seconds; no
+files were touched). The lesson is recorded in memory: never `pkill -f` a
+pattern that appears in the calling script; use PID files and match `argv[0]`.

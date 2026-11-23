@@ -9,6 +9,9 @@ from torrentguard import mktorrent, metainfo
 from torrentguard.appstate import AppState, Settings, Phase, human
 from torrentguard.signatures import Risk
 
+import os as _os
+_os.environ.setdefault("TORRENTGUARD_DISABLE_CLAMAV", "1")
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TG_ROOT = os.path.dirname(HERE)
 

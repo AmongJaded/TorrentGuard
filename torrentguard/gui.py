@@ -44,40 +44,14 @@ class TorrentGuardGUI:
         self.root.configure(bg=BG)
         self.root.geometry("1180x760")
         self.root.minsize(900, 600)
-
-        style = ttk.Style(self.root)
-        try:
-            style.theme_use("clam")
-        except tk.TclError:
-            pass
-        style.configure(".", background=BG, foreground=FG, fieldbackground=PANEL,
-                        font=("DejaVu Sans", 11))
-        style.configure("Panel.TFrame", background=PANEL)
-        style.configure("TLabel", background=BG, foreground=FG)
-        style.configure("Muted.TLabel", background=BG, foreground=MUTED)
-        style.configure("Panel.TLabel", background=PANEL, foreground=FG)
-        style.configure("Title.TLabel", background=BG, foreground=FG,
-                        font=("DejaVu Sans", 20, "bold"))
-        style.configure("Sub.TLabel", background=BG, foreground=MUTED)
-        style.configure("Big.TButton", font=("DejaVu Sans", 14, "bold"), padding=(18, 12))
-        style.configure("TButton", padding=(10, 6))
-        style.configure("TCheckbutton", background=BG, foreground=FG)
-        style.configure("Treeview", background=PANEL, fieldbackground=PANEL,
-                        foreground=FG, rowheight=26, borderwidth=0)
-        style.configure("Treeview.Heading", background="#262a33", foreground=FG,
-                        font=("DejaVu Sans", 10, "bold"))
-        style.map("Treeview", background=[("selected", "#2b3a55")])
-        style.configure("TProgressbar", background=OK, troughcolor="#262a33",
-                        borderwidth=0)
-        style.configure("TCombobox", fieldbackground=PANEL, background=PANEL,
-                        foreground=FG)
+        self._apply_styles()
 
         outer = ttk.Frame(self.root, padding=16)
         outer.pack(fill="both", expand=True)
 
-        # header ---------------------------------------------------------
+        # 1. header -------------------------------------------------------
         head = ttk.Frame(outer)
-        head.pack(fill="x")
+        head.pack(side="top", fill="x")
         ttk.Label(head, text="TorrentGuard", style="Title.TLabel").pack(side="left")
         ttk.Label(head, text="   download-only · hash-verified · no open port",
                   style="Sub.TLabel").pack(side="left", pady=(8, 0))
@@ -85,66 +59,62 @@ class TorrentGuardGUI:
         self.badges_frame.pack(side="right")
         self._badge_labels: list[ttk.Label] = []
 
-        # source ---------------------------------------------------------
+        # 2. torrent source ----------------------------------------------
         src = ttk.Frame(outer, style="Panel.TFrame", padding=12)
-        src.pack(fill="x", pady=(12, 8))
+        src.pack(side="top", fill="x", pady=(12, 8))
         row = ttk.Frame(src, style="Panel.TFrame")
         row.pack(fill="x")
         ttk.Label(row, text="Torrent file", style="Panel.TLabel").pack(side="left")
         self.path_var = tk.StringVar()
-        self.path_entry = tk.Entry(row, textvariable=self.path_var, font=("DejaVu Sans", 11),
-                                   bg="#0f1115", fg=FG, insertbackground=FG,
-                                   relief="flat", highlightthickness=1,
-                                   highlightbackground="#2a2e38")
+        self.path_entry = tk.Entry(row, textvariable=self.path_var,
+                                   font=("DejaVu Sans", 11), bg="#0f1115", fg=FG,
+                                   insertbackground=FG, relief="flat",
+                                   highlightthickness=1, highlightbackground="#2a2e38")
         self.path_entry.pack(side="left", fill="x", expand=True, padx=10, ipady=6)
         self.path_entry.bind("<Return>", lambda _e: self._open())
         ttk.Button(row, text="Browse…", command=self._browse_torrent).pack(side="left")
         ttk.Button(row, text="Open", command=self._open).pack(side="left", padx=(8, 0))
 
-        self.summary = tk.Text(src, height=4, bg=PANEL, fg=MUTED, relief="flat",
+        self.summary = tk.Text(src, height=3, bg=PANEL, fg=MUTED, relief="flat",
                                font=("DejaVu Sans Mono", 9), wrap="none")
         self.summary.pack(fill="x", pady=(10, 0))
         self.summary.configure(state="disabled")
 
-        # files table ----------------------------------------------------
-        files = ttk.Frame(outer, style="Panel.TFrame", padding=(12, 8))
-        files.pack(fill="both", expand=True)
-        bar = ttk.Frame(files, style="Panel.TFrame")
-        bar.pack(fill="x")
-        ttk.Label(bar, text="Contents (click a row to include / exclude)",
-                  style="Panel.TLabel").pack(side="left")
-        ttk.Button(bar, text="Safe only", command=self._safe_only).pack(side="right")
-        ttk.Button(bar, text="None", command=lambda: self.state.select_all(False)).pack(
-            side="right", padx=6)
-        ttk.Button(bar, text="All", command=lambda: self.state.select_all(True)).pack(
-            side="right")
+        # 3. anchored bottom: log, then actions, then settings -------------
+        #    (bottom up: log at the very bottom, settings above the actions)
+        logframe = ttk.Frame(outer, style="Panel.TFrame", padding=8)
+        logframe.pack(side="bottom", fill="x", pady=(8, 0))
+        self.log_text = tk.Text(logframe, height=4, bg="#0f1115", fg=MUTED,
+                                relief="flat", font=("DejaVu Sans Mono", 9),
+                                insertbackground=FG, wrap="word")
+        log_scroll = ttk.Scrollbar(logframe, orient="vertical",
+                                   command=self.log_text.yview)
+        self.log_text.configure(yscrollcommand=log_scroll.set)
+        self.log_text.pack(side="left", fill="both", expand=True)
+        log_scroll.pack(side="right", fill="y")
 
-        wrap = ttk.Frame(files, style="Panel.TFrame")
-        wrap.pack(fill="both", expand=True, pady=(8, 0))
-        self.tree = ttk.Treeview(wrap, columns=("sel", "risk", "name", "size"),
-                                 show="headings", selectmode="browse")
-        self.tree.heading("sel", text="Take")
-        self.tree.heading("risk", text="Risk")
-        self.tree.heading("name", text="File")
-        self.tree.heading("size", text="Size")
-        self.tree.column("sel", width=60, anchor="center", stretch=False)
-        self.tree.column("risk", width=90, anchor="center", stretch=False)
-        self.tree.column("name", width=640, anchor="w")
-        self.tree.column("size", width=110, anchor="e", stretch=False)
-        scroll = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=scroll.set)
-        self.tree.pack(side="left", fill="both", expand=True)
-        scroll.pack(side="right", fill="y")
-        self.tree.tag_configure("danger", foreground=BAD)
-        self.tree.tag_configure("caution", foreground=WARN)
-        self.tree.tag_configure("safe", foreground=FG)
-        self.tree.tag_configure("off", foreground="#5c6270")
-        self.tree.bind("<ButtonRelease-1>", self._on_tree_click)
-        self.tree.bind("<Double-1>", self._on_tree_click)
+        act = ttk.Frame(outer)
+        act.pack(side="bottom", fill="x", pady=(8, 4))
+        btnrow = ttk.Frame(act)
+        btnrow.pack(fill="x")
+        self.start_btn = ttk.Button(btnrow, text="Download now", style="Big.TButton",
+                                    command=self._start)
+        self.start_btn.pack(side="left")
+        self.cancel_btn = ttk.Button(btnrow, text="Cancel", command=self._cancel)
+        self.cancel_btn.pack(side="left", padx=(10, 0))
+        ttk.Button(btnrow, text="Scan folder", command=self._scan_folder).pack(
+            side="left", padx=(10, 0))
+        ttk.Button(btnrow, text="Open folder", command=self._open_folder).pack(
+            side="left", padx=(10, 0))
+        self.progress_label = ttk.Label(btnrow, text="", style="Muted.TLabel")
+        self.progress_label.pack(side="right")
+        progrow = ttk.Frame(act)
+        progrow.pack(fill="x", pady=(8, 0))
+        self.progress = ttk.Progressbar(progrow, mode="determinate", maximum=100)
+        self.progress.pack(side="left", fill="x", expand=True)
 
-        # settings --------------------------------------------------------
         opts = ttk.Frame(outer, style="Panel.TFrame", padding=12)
-        opts.pack(fill="x", pady=(8, 8))
+        opts.pack(side="bottom", fill="x", pady=(8, 0))
         line1 = ttk.Frame(opts, style="Panel.TFrame")
         line1.pack(fill="x")
         ttk.Label(line1, text="Save to", style="Panel.TLabel").pack(side="left")
@@ -162,12 +132,13 @@ class TorrentGuardGUI:
         self.scan_var = tk.BooleanVar(value=True)
         self.caution_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(line2, text="Safe mode (never download .exe/.scr/.js…)",
-                        variable=self.safe_var,
+                        variable=self.safe_var, style="Panel.TCheckbutton",
                         command=self._apply_switches).pack(side="left")
         ttk.Checkbutton(line2, text="Scan after download", variable=self.scan_var,
+                        style="Panel.TCheckbutton",
                         command=self._apply_switches).pack(side="left", padx=(18, 0))
         ttk.Checkbutton(line2, text="Quarantine documents too",
-                        variable=self.caution_var,
+                        variable=self.caution_var, style="Panel.TCheckbutton",
                         command=self._apply_switches).pack(side="left", padx=(18, 0))
 
         line3 = ttk.Frame(opts, style="Panel.TFrame")
@@ -175,50 +146,104 @@ class TorrentGuardGUI:
         ttk.Label(line3, text="VPN interface", style="Panel.TLabel").pack(side="left")
         self.vpn_var = tk.StringVar(value="none (direct)")
         self.vpn_box = ttk.Combobox(line3, textvariable=self.vpn_var, state="readonly",
-                                    width=28, values=["none (direct)"])
+                                    width=26, values=["none (direct)"])
         self.vpn_box.pack(side="left", padx=8)
         self.require_vpn_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(line3, text="Refuse to run without VPN",
-                        variable=self.require_vpn_var,
+                        variable=self.require_vpn_var, style="Panel.TCheckbutton",
                         command=self._apply_switches).pack(side="left", padx=(12, 0))
-        self.audit_label = ttk.Label(line3, text="", style="Panel.TLabel",
-                                     foreground=MUTED)
+        self.audit_label = ttk.Label(line3, text="", style="PanelMuted.TLabel")
         self.audit_label.pack(side="left", padx=16)
 
-        # actions + progress ---------------------------------------------
-        act = ttk.Frame(outer)
-        act.pack(fill="x", pady=(4, 6))
-        self.start_btn = ttk.Button(act, text="Download now", style="Big.TButton",
-                                    command=self._start)
-        self.start_btn.pack(side="left")
-        self.cancel_btn = ttk.Button(act, text="Cancel", command=self._cancel)
-        self.cancel_btn.pack(side="left", padx=(10, 0))
-        ttk.Button(act, text="Scan folder", command=self._scan_folder).pack(
-            side="left", padx=(10, 0))
-        ttk.Button(act, text="Open folder", command=self._open_folder).pack(
-            side="left", padx=(10, 0))
+        # 4. expanding middle: the file table ------------------------------
+        files = ttk.Frame(outer, style="Panel.TFrame", padding=(12, 8))
+        files.pack(side="top", fill="both", expand=True, pady=(0, 0))
+        bar = ttk.Frame(files, style="Panel.TFrame")
+        bar.pack(fill="x")
+        ttk.Label(bar, text="Contents", style="Panel.TLabel").pack(side="left")
+        ttk.Label(bar, text="   click a row to include or exclude",
+                  style="PanelMuted.TLabel").pack(side="left")
+        ttk.Button(bar, text="Safe only", command=self._safe_only).pack(side="right")
+        ttk.Button(bar, text="None", command=lambda: self.state.select_all(False)).pack(
+            side="right", padx=6)
+        ttk.Button(bar, text="All", command=lambda: self.state.select_all(True)).pack(
+            side="right")
 
-        self.progress = ttk.Progressbar(act, mode="determinate", maximum=100,
-                                        length=320)
-        self.progress.pack(side="right")
-        self.progress_label = ttk.Label(act, text="", style="Muted.TLabel")
-        self.progress_label.pack(side="right", padx=12)
-
-        # log -------------------------------------------------------------
-        logframe = ttk.Frame(outer, style="Panel.TFrame", padding=8)
-        logframe.pack(fill="both", expand=False)
-        self.log_text = tk.Text(logframe, height=7, bg="#0f1115", fg=MUTED,
-                                relief="flat", font=("DejaVu Sans Mono", 9),
-                                insertbackground=FG, wrap="word")
-        log_scroll = ttk.Scrollbar(logframe, orient="vertical",
-                                   command=self.log_text.yview)
-        self.log_text.configure(yscrollcommand=log_scroll.set)
-        self.log_text.pack(side="left", fill="both", expand=True)
-        log_scroll.pack(side="right", fill="y")
+        wrap = ttk.Frame(files, style="Panel.TFrame")
+        wrap.pack(fill="both", expand=True, pady=(8, 0))
+        self.tree = ttk.Treeview(wrap, columns=("sel", "risk", "name", "size"),
+                                 show="headings", selectmode="browse", height=7)
+        self.tree.heading("sel", text="Take")
+        self.tree.heading("risk", text="Risk")
+        self.tree.heading("name", text="File")
+        self.tree.heading("size", text="Size")
+        self.tree.column("sel", width=60, anchor="center", stretch=False)
+        self.tree.column("risk", width=90, anchor="center", stretch=False)
+        self.tree.column("name", width=600, anchor="w")
+        self.tree.column("size", width=110, anchor="e", stretch=False)
+        scroll = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        self.tree.tag_configure("danger", foreground=BAD)
+        self.tree.tag_configure("caution", foreground=WARN)
+        self.tree.tag_configure("safe", foreground=FG)
+        self.tree.tag_configure("off", foreground="#5c6270")
+        self.tree.bind("<ButtonRelease-1>", self._on_tree_click)
+        self.tree.bind("<Double-1>", self._on_tree_click)
 
         self._refresh_badges()
         self._refresh_vpn_choices()
         self._refresh_buttons()
+
+    def _apply_styles(self) -> None:
+        style = ttk.Style(self.root)
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+        style.configure(".", background=BG, foreground=FG, fieldbackground=PANEL,
+                        font=("DejaVu Sans", 11))
+        style.configure("Panel.TFrame", background=PANEL)
+        style.configure("TFrame", background=BG)
+        style.configure("TLabel", background=BG, foreground=FG)
+        style.configure("Muted.TLabel", background=BG, foreground=MUTED)
+        style.configure("Panel.TLabel", background=PANEL, foreground=FG)
+        style.configure("PanelMuted.TLabel", background=PANEL, foreground=MUTED)
+        style.configure("Title.TLabel", background=BG, foreground=FG,
+                        font=("DejaVu Sans", 20, "bold"))
+        style.configure("Sub.TLabel", background=BG, foreground=MUTED)
+        style.configure("Big.TButton", font=("DejaVu Sans", 14, "bold"),
+                        padding=(22, 12), background=ACCENT, foreground="#0b0d10",
+                        bordercolor=ACCENT, focuscolor=ACCENT)
+        style.map("Big.TButton",
+                  background=[("disabled", "#2a2e38"), ("active", "#77a7ff"),
+                              ("pressed", "#3a72d6")],
+                  foreground=[("disabled", "#6a707c"), ("active", "#0b0d10")])
+        style.configure("TButton", padding=(10, 6), background="#262a33",
+                        foreground=FG, bordercolor="#343945")
+        style.map("TButton",
+                  background=[("active", "#323845"), ("pressed", "#1b1f27")],
+                  foreground=[("disabled", "#5c6270")])
+        style.configure("Panel.TCheckbutton", background=PANEL, foreground=FG,
+                        focuscolor=PANEL)
+        style.map("Panel.TCheckbutton", background=[("active", PANEL)],
+                  foreground=[("disabled", "#5c6270")])
+        style.configure("TCheckbutton", background=BG, foreground=FG)
+        style.configure("Treeview", background=PANEL, fieldbackground=PANEL,
+                        foreground=FG, rowheight=26, borderwidth=0)
+        style.configure("Treeview.Heading", background="#262a33", foreground=FG,
+                        font=("DejaVu Sans", 10, "bold"))
+        style.map("Treeview", background=[("selected", "#2b3a55")])
+        style.configure("TProgressbar", background=OK, troughcolor="#0f1115",
+                        bordercolor=PANEL, lightcolor=OK, darkcolor=OK,
+                        borderwidth=0)
+        style.configure("TCombobox", fieldbackground="#0f1115", background=PANEL,
+                        foreground=FG, arrowcolor=FG, selectbackground="#2b3a55",
+                        selectforeground=FG, bordercolor="#343945")
+        style.map("TCombobox",
+                  fieldbackground=[("readonly", "#0f1115")],
+                  foreground=[("readonly", FG)])
 
     # -- callbacks -------------------------------------------------------
     def _on_state_change(self) -> None:
@@ -245,9 +270,14 @@ class TorrentGuardGUI:
             self._rows_key = key
             self.tree.delete(*self.tree.get_children())
             for row in st.rows:
-                tag = "off" if not row.selected else (
-                    "safe" if row.risk == 0 else
-                    "caution" if row.risk == 1 else "danger")
+                if row.risk == 2:
+                    tag = "danger"          # always visibly dangerous
+                elif row.risk == 1:
+                    tag = "caution"
+                elif row.selected:
+                    tag = "safe"
+                else:
+                    tag = "off"
                 self.tree.insert("", "end", iid=str(row.index),
                                  values=(row.mark, row.badge, row.relpath,
                                          human(row.size)), tags=(tag,))
@@ -293,17 +323,27 @@ class TorrentGuardGUI:
         if self.vpn_var.get() not in choices:
             self.vpn_var.set(choices[0])
         notes = self.state.audit.get("notes", [])
+        short = ""
+        for note in notes:
+            if "plain uplink" in note:
+                iface = self.state.audit.get("default_iface") or "uplink"
+                short = f"uplink: {iface} — your IP is visible to peers"
+                break
+        if not short and notes:
+            short = notes[0][:52]
         self.audit_label.configure(
-            text=notes[0] if notes else "no listening port · uploads disabled")
+            text=short or "no open port · uploads disabled")
 
     def _refresh_buttons(self) -> None:
         ok, reason = self.state.can_start()
         self.start_btn.configure(state="normal" if ok else "disabled")
         busy = self.state.busy
         self.cancel_btn.configure(state="normal" if busy else "disabled")
-        if not ok and reason:
+        if busy:
+            self.progress_label.configure(text=self.state.progress_text())
+        elif not ok and reason:
             self.progress_label.configure(text=reason)
-        elif not busy:
+        else:
             self.progress_label.configure(text=self.state.progress_text())
 
     def _browse_torrent(self) -> None:
