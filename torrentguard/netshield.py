@@ -361,6 +361,8 @@ def audit(require_vpn: bool = False, vpn_iface: str | None = None) -> dict:
         notes.append(f"traffic leaves via the plain uplink ({default}); "
                      "peers and trackers can see your IP")
     if not vpns:
-        notes.append("no VPN interface detected (tun/wg/etc.)")
+        notes.append("no anonymity VPN interface detected (tun/wg/etc.); "
+                     "mesh VPNs such as Tailscale are left alone and are not "
+                     "used for torrent traffic")
     result["notes"] = notes
     return result

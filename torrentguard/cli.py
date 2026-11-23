@@ -208,8 +208,9 @@ def cmd_download(args: argparse.Namespace) -> int:
                 print("\n  --require-vpn: no anonymity VPN interface is up "
                       "(looked for tun/wg/ppp/nordlynx/proton/mullvad...).")
                 if mesh:
-                    print(f"  {', '.join(mesh)} is a mesh VPN: it does not hide "
-                          "your IP from peers, so it is not accepted here.")
+                    print(f"  {', '.join(mesh)} is a mesh VPN for reaching your "
+                          "own devices: it does not hide your IP from peers and "
+                          "binding torrent traffic to it would break downloads.")
                 print("  Bring up your VPN, or pass --vpn <iface> explicitly.")
                 return 1
             iface = candidates[0].name

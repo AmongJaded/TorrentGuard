@@ -217,6 +217,11 @@ The last screenshot shows the whole cycle: 8.1 MiB downloaded, progress bar
   magnet page also offers a `.torrent` file, which works.
 * **Upload ban vs. private trackers**: a legitimate consequence of the design,
   documented in the README.
+* **Mesh VPNs**: the machine runs Tailscale (`tailscale0`, 100.126.91.10) for
+  remote device access. `--require-vpn` correctly refuses because a mesh VPN
+  does not hide the user's IP, and the GUI no longer lists mesh interfaces as a
+  VPN target. TorrentGuard changes no routes/firewall rules, so Tailscale is
+  unaffected by running it.
 
 ## 9. Incident during verification
 

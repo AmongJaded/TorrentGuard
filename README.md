@@ -31,7 +31,7 @@ codebase is ~4,000 lines you can read.
 | **Unsolicited/malformed protocol data** | Message lengths are capped, every index/offset is range-checked, and a block you did not request disconnects the peer. |
 | **LAN probing by a malicious tracker** | Peers with private/loopback/multicast addresses are dropped before any connection is attempted. |
 | **Information leaking through the app itself** | No environment proxies, no redirects, no DHT broadcasting, no persistent client fingerprint (peer id rotates every session). |
-| **IP leak when you use a VPN** | Optional VPN binding: outbound sockets are bound to the VPN interface's address and the session **fails closed** if the interface disappears. |
+| **IP leak when you use a VPN** | Optional VPN binding: outbound sockets are bound to the VPN interface's address and the session **fails closed** if the interface disappears. Mesh VPNs (Tailscale/ZeroTier) are deliberately not accepted as leak protection, because they do not hide your IP. |
 | **Accidental execution later** | Every downloaded file is created `0600`; execute bits are stripped after the scan; quarantined files are `0000`. |
 | **Known malware** | Optional ClamAV integration (one batched pass per download, works with a root-less vendored engine — see below). |
 | **Symlinks planted by a torrent** | Writes use `O_NOFOLLOW`; symlinks in the download are removed and reported. |
@@ -48,6 +48,11 @@ codebase is ~4,000 lines you can read.
 * **Your IP is visible** to trackers and to peers you connect to. That is how
   BitTorrent works. Only a VPN (or not torrenting) changes it. The app can bind
   to a VPN interface, but it cannot invent one.
+* **Mesh VPNs are not anonymity VPNs.** Tailscale, ZeroTier and similar are for
+  reaching *your own* devices; they do not hide your IP from peers. TorrentGuard
+  therefore never offers them as a VPN target and never auto-selects them — and
+  it does not touch routes, firewall rules or DNS, so your Tailscale setup keeps
+  working exactly as before while you download.
 * **No upload means no ratio.** This client cannot be used on private trackers
   that require seeding; you will be kicked for zero upload. It is built for
   public torrents and for people who do not want to seed.

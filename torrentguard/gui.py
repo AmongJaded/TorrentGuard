@@ -316,9 +316,10 @@ class TorrentGuardGUI:
         for iface in ifaces:
             if iface.loopback or not iface.up or not iface.ipv4:
                 continue
-            # Only VPN-ish interfaces: picking wlan0 here would make the
-            # "refuse without VPN" switch meaningless.
-            if iface.kind not in ("vpn", "mesh"):
+            # Only real VPN tunnels.  A mesh VPN (Tailscale/ZeroTier) is for
+            # reaching your own devices, not for anonymity: binding torrent
+            # traffic to it would break downloads and hide nothing.
+            if iface.kind != "vpn":
                 continue
             label = f"{iface.name}  ({iface.kind})"
             choices.append(label)
@@ -333,6 +334,11 @@ class TorrentGuardGUI:
                 iface = self.state.audit.get("default_iface") or "uplink"
                 short = f"uplink: {iface} — your IP is visible to peers"
                 break
+        if not short:
+            mesh = self.state.audit.get("mesh_ifaces") or []
+            if mesh:
+                short = (f"{', '.join(mesh)} kept for device access "
+                         f"(not a VPN for torrents)")
         if not short and notes:
             short = notes[0][:52]
         self.audit_label.configure(
