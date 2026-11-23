@@ -141,16 +141,28 @@ def refresh(job: dict) -> dict:
     return job
 
 
-def list_jobs() -> list[dict]:
+def list_jobs(active_only: bool = False, keep_finished: float = 3600.0) -> list[dict]:
+    """List jobs; stale finished records older than an hour are pruned."""
     _ensure()
     jobs = []
+    now = time.time()
     for name in os.listdir(JOBS_DIR):
         if not name.endswith(".json"):
             continue
         job = load(name[:-5])
         if job is None:
             continue
-        jobs.append(refresh(job))
+        job = refresh(job)
+        age = now - job.get("updated", job.get("started", now))
+        if job.get("status") != "running" and age > keep_finished:
+            try:
+                os.unlink(_path(job["id"]))
+            except OSError:
+                pass
+            continue
+        if active_only and job.get("status") != "running":
+            continue
+        jobs.append(job)
     jobs.sort(key=lambda j: j.get("started", 0), reverse=True)
     return jobs
 

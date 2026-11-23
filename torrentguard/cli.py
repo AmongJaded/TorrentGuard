@@ -515,9 +515,10 @@ def cmd_jobs(args: argparse.Namespace) -> int:
         ok = jobs.stop(args.job_id)
         print(f"  {'stopped' if ok else 'no such job'}: {args.job_id}")
         return 0 if ok else 1
-    entries = jobs.list_jobs()
+    entries = jobs.list_jobs(active_only=not getattr(args, "all", False))
     if not entries:
-        print("  no background jobs")
+        print("  no background jobs" if not getattr(args, "all", False)
+              else "  no jobs recorded")
         return 0
     print(f"  {'id':10} {'kind':8} {'status':8} {'peers':5} {'up':>9}  label")
     for job in entries:
@@ -548,8 +549,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     free = shutil.disk_usage(DEFAULT_DIR if os.path.isdir(DEFAULT_DIR)
                              else os.path.expanduser("~")).free
     checks.append(("disk space", free > 2 << 30, human(free)))
+    from .sandbox import bwrap_available
+    checks.append(("sandbox (sharing)", bwrap_available(),
+                   "bubblewrap" if bwrap_available() else "bwrap missing — "
+                   "sharing will run without isolation"))
     checks.append(("no listener", not netshield.our_listening_sockets(), ""))
-    checks.append(("upload capability", True, "disabled by design"))
+    checks.append(("upload", True, "off by default; opt in per torrent "
+                   "('Share after download' or `torrentguard seed`)"))
     width = max(len(c[0]) for c in checks)
     for name, ok, detail in checks:
         print(f"  {'OK ' if ok else '!! '} {name:<{width}}  {detail}")
@@ -691,6 +697,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_jobs.add_argument("action", nargs="?", default="list",
                         choices=["list", "stop"])
     p_jobs.add_argument("job_id", nargs="?", default="")
+    p_jobs.add_argument("--all", action="store_true",
+                        help="include finished jobs")
     p_jobs.set_defaults(func=cmd_jobs)
 
     p_doc = sub.add_parser("doctor", help="check this machine can run safely")

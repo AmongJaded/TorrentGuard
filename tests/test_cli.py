@@ -169,7 +169,7 @@ class TestCli(unittest.TestCase):
         result = run_cli("doctor")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("no listener", result.stdout)
-        self.assertIn("upload capability", result.stdout)
+        self.assertIn("upload", result.stdout)
 
     def test_audit(self):
         result = run_cli("audit")
