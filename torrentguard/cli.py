@@ -200,10 +200,17 @@ def cmd_download(args: argparse.Namespace) -> int:
     if args.vpn or args.require_vpn:
         iface = args.vpn
         if not iface:
-            candidates = netshield.vpn_candidates(include_mesh=True)
+            # A mesh VPN (Tailscale, ZeroTier, ...) does NOT hide your IP from
+            # peers, so it must never be auto-selected as the leak guard.
+            candidates = netshield.vpn_candidates(include_mesh=False)
             if not candidates:
-                print("\n  --require-vpn was given but no VPN interface is up "
-                      "(looked for tun/wg/ppp/tailscale).")
+                mesh = [i.name for i in netshield.interfaces() if i.is_mesh]
+                print("\n  --require-vpn: no anonymity VPN interface is up "
+                      "(looked for tun/wg/ppp/nordlynx/proton/mullvad...).")
+                if mesh:
+                    print(f"  {', '.join(mesh)} is a mesh VPN: it does not hide "
+                          "your IP from peers, so it is not accepted here.")
+                print("  Bring up your VPN, or pass --vpn <iface> explicitly.")
                 return 1
             iface = candidates[0].name
         try:
@@ -211,6 +218,10 @@ def cmd_download(args: argparse.Namespace) -> int:
         except netshield.InterfaceError as exc:
             print(f"\n  cannot bind to VPN interface: {exc}")
             return 1
+        chosen = next((i for i in netshield.interfaces() if i.name == iface), None)
+        if chosen is not None and chosen.is_mesh:
+            print(f"\n  warning: {iface} is a mesh VPN; it may not hide your IP "
+                  "from peers.")
         vpn_guard = netshield.make_vpn_guard(iface, require=True)
         ok, reason = vpn_guard()
         print(f"\n  VPN guard: {reason}")

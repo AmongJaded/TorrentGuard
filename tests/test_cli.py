@@ -79,6 +79,18 @@ class TestCli(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(folder, "good.txt")))
         self.assertIn("quarantined", result.stdout.lower())
 
+    def test_require_vpn_refuses_without_vpn(self):
+        from torrentguard import netshield
+        try:
+            if netshield.vpn_candidates(include_mesh=False):
+                self.skipTest("a real VPN interface is up on this machine")
+        except netshield.InterfaceError:
+            self.skipTest("cannot enumerate interfaces")
+        result = run_cli("download", self.torrent, "-d",
+                         os.path.join(self.tmp, "vpn"), "--require-vpn", "--yes")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("no anonymity VPN", result.stdout)
+
     def test_doctor(self):
         result = run_cli("doctor")
         self.assertEqual(result.returncode, 0, result.stderr)

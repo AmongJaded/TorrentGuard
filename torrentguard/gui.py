@@ -316,6 +316,10 @@ class TorrentGuardGUI:
         for iface in ifaces:
             if iface.loopback or not iface.up or not iface.ipv4:
                 continue
+            # Only VPN-ish interfaces: picking wlan0 here would make the
+            # "refuse without VPN" switch meaningless.
+            if iface.kind not in ("vpn", "mesh"):
+                continue
             label = f"{iface.name}  ({iface.kind})"
             choices.append(label)
         self._vpn_choices = choices
