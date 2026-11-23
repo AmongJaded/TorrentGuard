@@ -2,11 +2,12 @@ import os
 import stat
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from torrentguard import config, theme
+from torrentguard import config, jobs, theme
 from torrentguard.appstate import AppState, Settings
 
 
@@ -70,6 +71,53 @@ class TestConfig(unittest.TestCase):
         again = load_settings()
         self.assertEqual(again.theme, "graphite")
         self.assertEqual(again.max_upload_kbps, 42.0)
+
+
+class TestJobsSurviveRestart(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="tg-jobs-")
+        self._saved_config = (config.CONFIG_DIR, config.CONFIG_PATH)
+        config.CONFIG_DIR = os.path.join(self.tmp, "config")
+        config.CONFIG_PATH = os.path.join(config.CONFIG_DIR, "settings.json")
+        self._saved = (jobs.STATE_DIR, jobs.JOBS_DIR, jobs.LOGS_DIR)
+        jobs.STATE_DIR = self.tmp
+        jobs.JOBS_DIR = os.path.join(self.tmp, "jobs")
+        jobs.LOGS_DIR = os.path.join(self.tmp, "logs")
+        os.makedirs(jobs.JOBS_DIR, exist_ok=True)
+        os.makedirs(jobs.LOGS_DIR, exist_ok=True)
+
+    def tearDown(self):
+        jobs.STATE_DIR, jobs.JOBS_DIR, jobs.LOGS_DIR = self._saved
+        config.CONFIG_DIR, config.CONFIG_PATH = self._saved_config
+
+    def test_jobs_are_visible_to_a_new_appstate(self):
+        job = jobs.spawn([sys.executable, "-c", "import time;time.sleep(5)"],
+                         kind="scan", label="persisted-job")
+        try:
+            fresh = AppState(Settings(download_dir=self.tmp))
+            labels = [j.get("label") for j in fresh.jobs()]
+            self.assertIn("persisted-job", labels)
+            self.assertTrue(fresh.stop_job(job["id"]))
+        finally:
+            jobs.stop(job["id"])
+
+    def test_settings_roundtrip_every_field(self):
+        settings = Settings(
+            theme="daylight", max_download_kbps=111, max_upload_kbps=22,
+            sandbox_downloads=True, sandbox_uploads=False, notify=False,
+            safe_mode=False, scan_after=False, quarantine_caution=True,
+            magnet_timeout=77.0, vpn_iface="wg0", require_vpn=True,
+            download_dir="/tmp/somewhere")
+        saved = config.save(config.settings_dict(settings))
+        self.assertTrue(saved)
+        loaded = config.apply_dict(Settings(), config.load())
+        for field in ("theme", "max_download_kbps", "max_upload_kbps",
+                      "sandbox_downloads", "sandbox_uploads", "notify",
+                      "safe_mode", "scan_after", "quarantine_caution",
+                      "magnet_timeout", "vpn_iface", "require_vpn",
+                      "download_dir"):
+            self.assertEqual(getattr(loaded, field, None),
+                             getattr(settings, field), field)
 
 
 if __name__ == "__main__":

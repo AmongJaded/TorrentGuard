@@ -519,7 +519,38 @@ Full suite: **181 tests pass**.
 
 Full suite: **189 tests pass**.
 
-## 14. Incident during verification
+## 14. End-game racing, settings completeness, restart persistence
+
+**The tail problem.** The engine assigned each piece to one peer
+(`job.peer`), so when ≤4 pieces remained, all other connections idled and the
+last piece was fetched by a single — often choking — peer. That is the observed
+"99% and 1 KiB/s with 10 peers" behaviour (visible on the live
+`[SubsPlease] Solo Leveling - 22` job while this was written).
+
+Fix: `Engine._in_endgame()` (≤4 pieces or ≤64 remaining blocks),
+`_join_progress_job()` (peers join the closest-to-finished piece),
+`_endgame_block()` (different blocks first, then raced duplicates), a 3×
+pipeline in the tail, and duplicate acceptance in `on_block` (wasted, never
+stored twice). Unit tests assert that two peers take *different* blocks first,
+that a third peer then races an already-requested block, that duplicates are
+discarded, and that a joining peer can complete and hash-verify the piece.
+
+**Persistence audit.** Settings were only partly exposed and saved. Added
+Downloads (safe mode, scan-after, quarantine-caution, magnet timeout) and
+Network (VPN interface, require-VPN) tabs; `_save()` now writes every field.
+`tests/test_ui_prefs.py` round-trips all 13 fields and verifies a job record is
+visible from a brand-new `AppState` (i.e. after a restart). Theme/layout were
+already persisted; not persisted by design: window geometry, selected row,
+in-app log.
+
+**Stop latency.** `jobs.stop()` waited the full 5 s because exited children
+appear as zombies and `os.kill(pid, 0)` still succeeds. `_alive()` now reads
+`/proc/<pid>/stat` and treats state `Z` as finished; stop returns in ~0.1 s and
+the test suite dropped from 10 s to 0.1 s for that case.
+
+Full suite: **193 tests pass**.
+
+## 15. Incident during verification
 
 While cleaning up the headless test compositor, a pattern-match killed the
 desktop session's own `kwin_wayland`/`Xwayland` instead of only the test ones.

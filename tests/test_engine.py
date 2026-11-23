@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 from torrentguard import metainfo, mktorrent, wire
-from torrentguard.engine import Engine, EngineConfig, make_peer_id
+from torrentguard.engine import Engine, EngineConfig, PieceJob, make_peer_id
 from torrentguard import storage
 from torrentguard.storage import Storage
 
@@ -290,6 +290,77 @@ class TestNoTrackers(unittest.IsolatedAsyncioTestCase):
         engine = Engine(meta, EngineConfig(download_dir=tmp, no_peers_timeout=1))
         snap = await asyncio.wait_for(engine.run(), timeout=10)
         self.assertIn("no usable trackers", snap["error"])
+
+
+class FakePeer:
+    def __init__(self, key):
+        self.key = key
+        self.have = set()
+        self.job_piece = None
+        self.pending = {}
+
+
+class TestEndgame(unittest.IsolatedAsyncioTestCase):
+    def make_engine(self):
+        payload = os.urandom(100_000)
+        meta, _ = torrent_with_files([(["f.bin"], payload)],
+                                     piece_length=32768)
+        tmp = tempfile.mkdtemp(prefix="tg-endgame-")
+        engine = Engine(meta, EngineConfig(download_dir=tmp,
+                                           block_size=16384,
+                                           endgame_after=4))
+        engine.have = {0, 1}
+        engine.wanted_set = set(range(meta.piece_count))
+        piece = 2
+        job = PieceJob(piece, meta.piece_size(piece), 16384)
+        job.peer = "A"
+        engine.jobs[piece] = job
+        return engine, job, payload
+
+    def test_last_piece_is_shared_by_several_peers(self):
+        engine, job, _ = self.make_engine()
+        self.assertTrue(engine._in_endgame())
+        a = FakePeer("A"); a.have = {2}
+        b = FakePeer("B"); b.have = {2}
+        c = FakePeer("C"); c.have = {2}
+        first = engine.next_block_for(a)
+        second = engine.next_block_for(b)
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(second)
+        self.assertNotEqual(first[1], second[1])   # different blocks first
+        third = engine.next_block_for(c)
+        self.assertIsNotNone(third)
+        # once every remaining block has an owner, peers race on duplicates
+        self.assertIn(third[1], [first[1], second[1]])
+
+    def test_duplicate_block_is_ignored_not_rejected(self):
+        engine, job, _ = self.make_engine()
+        peer = FakePeer("A"); peer.have = {2}
+        index, begin, length = engine.next_block_for(peer)
+        data = bytes(length)
+        engine.on_block(peer, index, begin, data)
+        wasted = engine.stats["wasted"]
+        engine.on_block(peer, index, begin, data)      # duplicate
+        self.assertGreater(engine.stats["wasted"], wasted)
+
+    def test_joining_peer_can_complete_the_piece(self):
+        engine, job, payload = self.make_engine()
+        piece = job.index
+        offset = sum(engine.meta.piece_size(i) for i in range(piece))
+        data = payload[offset:offset + job.size]
+        peers = [FakePeer("A"), FakePeer("B")]
+        for peer in peers:
+            peer.have = {piece}
+        for _round in range(100):
+            for peer in peers:
+                request = engine.next_block_for(peer)
+                if request is None:
+                    continue
+                index, begin, length = request
+                engine.on_block(peer, index, begin, data[begin:begin + length])
+            if piece in engine.have:
+                break
+        self.assertIn(piece, engine.have)
 
 
 class TestWaitForever(unittest.IsolatedAsyncioTestCase):

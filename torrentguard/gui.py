@@ -863,6 +863,8 @@ class SettingsWindow(tk.Toplevel):
         self.nb = nb
         nb.pack(fill="both", expand=True, padx=12, pady=12)
         self._build_limits(nb)
+        self._build_download(nb)
+        self._build_network(nb)
         self._build_sharing(nb)
         self._build_appearance(nb)
         self._build_background(nb)
@@ -924,6 +926,16 @@ class SettingsWindow(tk.Toplevel):
         s.sandbox_downloads = self.sandbox_dl.get()
         s.sandbox_uploads = self.sandbox_ul.get()
         s.notify = self.notify_var.get()
+        s.safe_mode = self.safe_var.get()
+        s.scan_after = self.scan_var.get()
+        s.quarantine_caution = self.quarantine_var.get()
+        try:
+            s.magnet_timeout = max(5.0, float(self.magnet_timeout_var.get() or 40))
+        except ValueError:
+            s.magnet_timeout = 40.0
+        iface = self.vpn_var.get().strip()
+        s.vpn_iface = iface or None
+        s.require_vpn = self.require_vpn_var.get()
         folder = self.download_dir_var.get().strip()
         if folder:
             s.download_dir = os.path.abspath(os.path.expanduser(folder))
@@ -935,6 +947,69 @@ class SettingsWindow(tk.Toplevel):
             self.status_label.configure(text="saved")
         except AttributeError:
             pass
+
+    # download behaviour -------------------------------------------------
+    def _build_download(self, nb: ttk.Notebook) -> None:
+        tab = ttk.Frame(nb, style="Panel.TFrame", padding=16)
+        nb.add(tab, text="Downloads")
+        s = self.state.settings
+        self.safe_var = tk.BooleanVar(value=s.safe_mode)
+        ttk.Checkbutton(tab, text="Safe mode: leave executables/scripts "
+                                  "unticked in the file picker",
+                        variable=self.safe_var,
+                        style="Panel.TCheckbutton").grid(row=0, column=0,
+                                                         columnspan=2, sticky="w")
+        self.scan_var = tk.BooleanVar(value=s.scan_after)
+        ttk.Checkbutton(tab, text="Scan finished files with ClamAV when "
+                                  "available", variable=self.scan_var,
+                        style="Panel.TCheckbutton").grid(row=1, column=0,
+                                                         columnspan=2, sticky="w",
+                                                         pady=(4, 0))
+        self.quarantine_var = tk.BooleanVar(value=s.quarantine_caution)
+        ttk.Checkbutton(tab, text="Quarantine caution files as well as "
+                                  "dangerous ones", variable=self.quarantine_var,
+                        style="Panel.TCheckbutton").grid(row=2, column=0,
+                                                         columnspan=2, sticky="w",
+                                                         pady=(4, 0))
+        ttk.Label(tab, text="Magnet metadata timeout", style="Panel.TLabel").grid(
+            row=3, column=0, sticky="w", pady=(14, 0))
+        self.magnet_timeout_var = tk.StringVar(value=f"{s.magnet_timeout:g}")
+        ttk.Entry(tab, textvariable=self.magnet_timeout_var, width=10).grid(
+            row=3, column=1, sticky="w", padx=8, pady=(14, 0))
+        ttk.Label(tab, text="seconds", style="PanelMuted.TLabel").grid(
+            row=3, column=2, sticky="w", pady=(14, 0))
+        ttk.Button(tab, text="Save", command=self._save).grid(
+            row=4, column=0, sticky="w", pady=(18, 0))
+        self.status_label = ttk.Label(tab, text="", style="PanelMuted.TLabel")
+        self.status_label.grid(row=5, column=0, columnspan=2, sticky="w",
+                               pady=(8, 0))
+
+    # network / VPN -------------------------------------------------------
+    def _build_network(self, nb: ttk.Notebook) -> None:
+        tab = ttk.Frame(nb, style="Panel.TFrame", padding=16)
+        nb.add(tab, text="Network")
+        s = self.state.settings
+        ttk.Label(tab, text="VPN interface", style="Panel.TLabel").grid(
+            row=0, column=0, sticky="w")
+        self.vpn_var = tk.StringVar(value=s.vpn_iface or "")
+        ttk.Entry(tab, textvariable=self.vpn_var, width=18).grid(
+            row=0, column=1, sticky="w", padx=8)
+        ttk.Label(tab, text="e.g. wg0, tun0 — empty means no VPN binding",
+                  style="PanelMuted.TLabel").grid(row=0, column=2, sticky="w")
+        self.require_vpn_var = tk.BooleanVar(value=s.require_vpn)
+        ttk.Checkbutton(tab, text="Refuse to start unless that VPN is up",
+                        variable=self.require_vpn_var,
+                        style="Panel.TCheckbutton").grid(
+            row=1, column=0, columnspan=3, sticky="w", pady=(10, 0))
+        ttk.Label(tab, text="A VPN is the only thing that hides your IP from "
+                            "peers. Mesh VPNs (Tailscale, ZeroTier) are for "
+                            "reaching your own devices and are never selected "
+                            "here as anonymity VPNs.",
+                  style="PanelMuted.TLabel", wraplength=680,
+                  justify="left").grid(row=2, column=0, columnspan=3,
+                                       sticky="w", pady=(16, 0))
+        ttk.Button(tab, text="Save", command=self._save).grid(
+            row=3, column=0, sticky="w", pady=(18, 0))
 
     # sharing ------------------------------------------------------------
     def _build_sharing(self, nb: ttk.Notebook) -> None:
@@ -991,9 +1066,11 @@ class SettingsWindow(tk.Toplevel):
         ttk.Label(tab, text=user_note, style="PanelMuted.TLabel",
                   wraplength=700).grid(row=6, column=0, columnspan=3,
                                        sticky="w", pady=(10, 0))
+        ttk.Button(tab, text="Save", command=self._save).grid(
+            row=7, column=0, sticky="w", pady=(16, 0))
         ttk.Button(tab, text="Start sharing", style="Accent.TButton",
                    command=self._start_sharing).grid(
-            row=7, column=0, columnspan=2, sticky="w", pady=(16, 0))
+            row=7, column=1, sticky="w", pady=(16, 0), padx=8)
         self.share_status = ttk.Label(tab, text="", style="PanelMuted.TLabel")
         self.share_status.grid(row=8, column=0, columnspan=3, sticky="w",
                                pady=(10, 0))

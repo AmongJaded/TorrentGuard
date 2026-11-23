@@ -114,6 +114,14 @@ def update(job_id: str, **fields) -> None:
 def _alive(pid: int) -> bool:
     if not isinstance(pid, int) or pid <= 0:
         return False
+    # a zombie has exited but still has a /proc entry; treat it as finished
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            state = fh.read().rsplit(b")", 1)[1].strip().split(b" ", 1)[0]
+        if state == b"Z":
+            return False
+    except (OSError, IndexError):
+        pass
     try:
         os.kill(pid, 0)
         return True

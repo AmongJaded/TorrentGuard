@@ -273,6 +273,58 @@ class Engine:
                     break
         return best
 
+    def _in_endgame(self) -> bool:
+        """Near the end, let every peer race for the remaining blocks.
+
+        Piece-ownership (one peer per piece) is good for throughput in the
+        bulk of a download, but it serialises the tail: the last piece is
+        fetched by a single connection while every other peer sits idle,
+        which is exactly when a choking or slow peer hurts most.
+        """
+        remaining = len(self.wanted_set) - len(self.have)
+        if remaining <= 0:
+            return False
+        if remaining <= self.cfg.endgame_after:
+            return True
+        blocks = 0
+        for index in self.wanted_set - self.have:
+            blocks += (self.meta.piece_size(index) + self.cfg.block_size - 1) \
+                // self.cfg.block_size
+            if blocks > 64:
+                return False
+        return blocks <= 64
+
+    def _join_progress_job(self, peer: "PeerConn") -> PieceJob | None:
+        """Pick an in-progress piece this peer has, preferring the closest to
+        completion, so several peers can finish it together."""
+        best: PieceJob | None = None
+        best_left = 1 << 30
+        for index in peer.have:
+            if index in self.have or index not in self.wanted_set:
+                continue
+            job = self.jobs.get(index)
+            if job is None:
+                continue
+            left = job.blocks - len(job.received)
+            if left <= 0:
+                continue
+            if left < best_left:
+                best, best_left = job, left
+        return best
+
+    def _endgame_block(self, job: PieceJob, peer: "PeerConn") -> int | None:
+        duplicate: int | None = None
+        for block in range(job.blocks):
+            if block in job.received:
+                continue
+            if (job.index, block * self.cfg.block_size) in peer.pending:
+                continue
+            if block not in job.in_flight:
+                return block              # nobody asked yet: take it first
+            if duplicate is None:
+                duplicate = block
+        return duplicate                   # everyone already asked: race for it
+
     def _steal_stale_job(self) -> PieceJob | None:
         now = time.monotonic()
         candidates = [j for j in self.jobs.values()
@@ -288,13 +340,20 @@ class Engine:
 
     def next_block_for(self, peer: "PeerConn") -> tuple[int, int, int] | None:
         """Reserve the next block for a peer, or None when nothing is wanted."""
+        endgame = self._in_endgame()
         job: PieceJob | None = None
         if peer.job_piece is not None:
             candidate = self.jobs.get(peer.job_piece)
-            if candidate is not None and candidate.peer == peer.key:
+            if (candidate is not None and candidate.peer == peer.key) or (
+                    candidate is not None and endgame
+                    and candidate.index not in self.have):
                 job = candidate
             else:
                 peer.job_piece = None
+        if job is None and endgame:
+            job = self._join_progress_job(peer)
+            if job is not None:
+                peer.job_piece = job.index
         if job is None:
             index = self.pick_piece(peer.have)
             if index is not None:
@@ -315,11 +374,12 @@ class Engine:
                         peer.job_piece = job.index
         if job is None:
             return None
-        block = job.missing_block(self.cfg.block_size)
+        block = self._endgame_block(job, peer) if endgame else \
+            job.missing_block(self.cfg.block_size)
         if block is None:
             peer.job_piece = None
             return None
-        job.in_flight[block] = peer.key
+        job.in_flight.setdefault(block, peer.key)
         job.last_activity = time.monotonic()
         begin = block * self.cfg.block_size
         return job.index, begin, job.block_len(block, self.cfg.block_size)
@@ -835,8 +895,9 @@ class PeerConn:
         if self.choked or self.closed:
             return
         engine = self.engine
+        pipeline = self.cfg.pipeline * 3 if engine._in_endgame() else self.cfg.pipeline
         wrote = False
-        while len(self.pending) < self.cfg.pipeline and not self.choked:
+        while len(self.pending) < pipeline and not self.choked:
             request = engine.next_block_for(self)
             if request is None:
                 break
@@ -844,7 +905,7 @@ class PeerConn:
             self.pending[(index, begin)] = length
             self.writer.write(wire.msg_request(index, begin, length))
             wrote = True
-            if len(self.pending) >= self.cfg.pipeline:
+            if len(self.pending) >= pipeline:
                 break
         if wrote:
             await asyncio.wait_for(self.writer.drain(), timeout=30)

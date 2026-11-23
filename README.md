@@ -157,6 +157,42 @@ torrentguard jobs            # running jobs
 torrentguard jobs --all      # include finished ones
 ```
 
+## Why the last percent can crawl (and what the app does about it)
+
+BitTorrent's tail is inherently awkward. During the bulk of a download every
+peer works on a different piece, but at the end only a few blocks remain and
+they may sit on peers that are choking you — and this client never uploads, so
+it is choked more often than a classic client. A naive engine assigns each piece
+to **one** peer, so the last piece crawls on a single connection while everyone
+else idles: exactly the "speed falls off a cliff at 99%" pattern.
+
+TorrentGuard detects the end game (≤4 pieces or ≤64 blocks left) and switches
+mode: every connected peer joins the closest-to-finished piece, requests the
+remaining blocks (racing duplicates, the first copy wins), and runs with a 3×
+request pipeline. Duplicate blocks are discarded, never stored twice. So the
+tail is still limited by the swarm's slowest peer *for the blocks only it has*,
+but no peer sits idle and no piece waits on a single choke.
+
+If you changed nothing else, a download started by an older build won't pick up
+engine fixes mid-flight: stop it and start it again — existing pieces are
+re-verified and kept, so resume is quick.
+
+## What is remembered across restarts
+
+* **Downloads and shares are detached jobs.** Each has a JSON record and a log
+  under `~/.local/state/torrentguard/`. Closing the window does not stop them;
+  reopening lists them again. Finished records are pruned after an hour.
+* **All settings** live in `~/.config/torrentguard/settings.json` (0600):
+  download folder, speed limits, sandbox switches, notifications, safe mode,
+  scan-after, quarantine-caution, magnet timeout, VPN interface/require, theme.
+  Settings → Downloads / Network / Sharing / Appearance / Speed limits each
+  have Save (theme applies immediately).
+* **Not remembered:** window geometry, the selected row and the in-app log are
+  per-session. Running jobs keep the limits they were started with; new limits
+  apply to new jobs.
+* Stopping a job is immediate (exited/zombie processes are detected, not waited
+  on for five seconds).
+
 ## Sharing and isolation (upload is optional, per torrent)
 
 Uploading is off by default and is **never a global switch**. You share exactly
