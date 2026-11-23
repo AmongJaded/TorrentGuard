@@ -52,7 +52,7 @@ def make_peer_id() -> bytes:
 class EngineConfig:
     download_dir: str
     peer_id: bytes = field(default_factory=make_peer_id)
-    max_peers: int = 50
+    max_peers: int = 80
     max_peers_per_ip: int = 2
     pipeline: int = 12
     block_size: int = 16 * 1024
@@ -73,6 +73,7 @@ class EngineConfig:
     report_interval: float = 0.5
     endgame_after: int = 4               # steal stale jobs when this few remain
     max_total_retries: int = 4
+    choke_reap_seconds: float = 120.0   # drop a peer that only ever chokes us
 
     def __post_init__(self) -> None:
         if self.upload_enabled:
@@ -209,6 +210,7 @@ class Engine:
             "left": max(0, total - done),
             "rate": rate,
             "peers": peers_up,
+            "choked": sum(1 for p in self.peers.values() if p.choked),
             "peers_known": len(self.candidates),
             "pieces_done": len(self.have),
             "pieces_total": len(self.wanted),
@@ -451,6 +453,24 @@ class Engine:
         self.stats["resumed_pieces"] = len(loaded)
         self._check_complete()
 
+    def _reap_idle_choked(self, now: float) -> None:
+        """Churn peers that only choke us.
+
+        In an oversubscribed swarm a client that never uploads can be choked
+        by nearly everyone; keeping those sockets forever means never meeting
+        the peers that would serve us.  Drop a peer that has been connected
+        for a while, is choking us and has sent nothing, but only when there
+        are waiting candidates to replace it.
+        """
+        if len(self.candidates) < 3:
+            return
+        for peer in list(self.peers.values()):
+            if (peer.choked and peer.downloaded == 0 and not peer.pending
+                    and now - peer.connected_at > self.cfg.choke_reap_seconds):
+                self.stats["choked_reaped"] = self.stats.get("choked_reaped", 0) + 1
+                if peer.task is not None:
+                    peer.task.cancel()
+
     def _save_resume(self) -> None:
         try:
             storage.save_state(self.cfg.download_dir, self.meta, self.have,
@@ -481,9 +501,11 @@ class Engine:
                     self.stopped.set()
                     return
             if now - last_progress > self.cfg.no_progress_timeout:
+                choked = sum(1 for p in self.peers.values() if p.choked)
                 self.error = (f"stalled: no usable data for "
                               f"{int(now - last_progress)}s "
                               f"(peers connected: {len(self.peers)}, "
+                              f"choking us: {choked}, "
                               f"verified {len(self.have)}/{len(self.wanted)} pieces)")
                 self.stopped.set()
                 return
@@ -503,6 +525,7 @@ class Engine:
                     pass
             if int(now) % 15 == 0:
                 self._save_resume()
+            self._reap_idle_choked(now)
             await asyncio.sleep(self.cfg.report_interval)
 
     # -- trackers --------------------------------------------------------
@@ -544,6 +567,9 @@ class Engine:
                 fail_streak = 0
                 if best:
                     wait = min(best)
+                if self.stats["downloaded"] == 0:
+                    # starved swarm: fresh peers may have an open upload slot
+                    wait = min(wait, 60.0)
             else:
                 # A failed announce is usually packet loss or a tracker quirk,
                 # not a dead swarm: retry in seconds, not in five minutes.
@@ -638,6 +664,7 @@ class PeerConn:
         self.unsolicited = 0
         self.last_rx = time.monotonic()
         self.last_tx = time.monotonic()
+        self.connected_at = time.monotonic()
         self._bitfield_seen = False
         self._stop_reason = ""
 

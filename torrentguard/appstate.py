@@ -111,6 +111,7 @@ class AppState:
         self._audit: dict = {}
         self._audit_at = 0.0
         self._magnet_peers: list[tuple[str, int]] = []
+        self._choke_warned = False
         self.on_change = None
         self.refresh_audit()
 
@@ -442,6 +443,16 @@ class AppState:
     def _on_progress(self, snap: dict) -> None:
         with self._lock:
             self.snapshot = snap
+        peers = snap.get("peers", 0)
+        choked = snap.get("choked", 0)
+        if peers >= 5 and choked >= peers and not self._choke_warned:
+            self._choke_warned = True
+            self.log(f"all {peers} connected peers are choking us — this swarm "
+                     f"is not sending data to a download-only client "
+                     f"(it may be fake, or its upload slots are saturated). "
+                     f"The app keeps trying fresh peers.")
+        elif choked < peers:
+            self._choke_warned = False
         self._changed()
 
     def cancel(self) -> None:
@@ -507,9 +518,11 @@ class AppState:
             return (f"complete — {human(snap['verified'])} verified, "
                     f"{len(self.scan_report.quarantined) if self.scan_report else 0} "
                     f"quarantined")
+        choked = snap.get("choked", 0)
+        choke_note = f" ({choked} choking)" if choked else ""
         return (f"{snap.get('percent', 0):.1f}%   "
                 f"{human(snap.get('rate', 0))}/s   "
-                f"peers {snap.get('peers', 0)}   "
+                f"peers {snap.get('peers', 0)}{choke_note}   "
                 f"{human(snap.get('left', 0))} left   "
                 f"eta {human_time(snap.get('eta'))}")
 

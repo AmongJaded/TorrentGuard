@@ -240,6 +240,15 @@ change the advertised port:
 torrentguard download '<magnet>' --tracker udp://tracker.opentrackr.org:1337/announce --announce-port 51413
 ```
 
+**Peers connect but the download stays at 0 %** — the status line now shows
+`(N choking)`. Some swarms (and all fake ones) never unchoke a client that does
+not upload, and a very large piece size (16 MiB here) means the percentage stays
+at 0 until the first whole piece arrives. The client rotates peers that only
+choke it and re-announces while it has received nothing, and the log says so
+explicitly when every connected peer is choking. If that message persists, the
+swarm is not serving data — try another torrent or tracker; no download-only
+client can force peers to send.
+
 **A tracker rejects the announce** — the client advertises port 6881 by default,
 which is informational only (nothing listens on it). Some trackers are strict
 about the advertised port; override it with `--announce-port <n>`.

@@ -309,6 +309,16 @@ are passed to the engine as hints. Verified: after the change the engine had
   tracker needs `--peer` or the site's `.torrent` file.
 * **Private-tracker ratio**: this client never uploads, so ratio-based private
   trackers will not accept it.
+* **Swarms that will not upload to a leech.** Diagnosed with the same magnet a
+  day later: metadata was served by real clients, the tracker reported
+  ~3 350 seeders / ~19 500 leechers, yet **43 of 43 connected peers choked the
+  client and 0 bytes arrived in 60 s**. The same build downloaded the Fedora
+  torrent at 21-38 MB/s in the same session, so this is swarm-side, not a
+  client bug. A 16 MiB piece size compounds it: no piece can verify until
+  16 MiB have arrived, so progress shows 0 % for a while. The client now
+  rotates peers that only choke (when replacements are waiting), re-announces
+  every 60 s while starved, shows `(N choking)` in the status line and logs one
+  clear warning when every connected peer chokes.
 * **Upload ban vs. private trackers**: a legitimate consequence of the design,
   documented in the README.
 * **Mesh VPNs**: the machine runs Tailscale (`tailscale0`, 100.126.91.10) for
