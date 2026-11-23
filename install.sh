@@ -30,6 +30,7 @@ if [[ "${1:-}" == "--uninstall" ]]; then
   exit 0
 fi
 
+cd "$ROOT"
 say "installing TorrentGuard from $ROOT"
 
 # 1. sanity check -----------------------------------------------------------
@@ -52,7 +53,7 @@ if [[ ! -f "$ROOT/assets/torrentguard.png" ]]; then
 fi
 
 # 2. make sure the code actually imports and the CLI answers ------------------
-if ! python3 -m torrentguard doctor >/dev/null 2>&1; then
+if ! PYTHONPATH="$ROOT" python3 -m torrentguard doctor >/dev/null 2>&1; then
   echo "the CLI failed its self check; run 'python3 -m torrentguard doctor'" >&2
   exit 1
 fi
