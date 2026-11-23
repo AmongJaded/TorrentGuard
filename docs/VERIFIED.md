@@ -492,7 +492,34 @@ Two real problems were found and fixed along the way:
 
 Full suite: **181 tests pass**.
 
-## 13. Incident during verification
+## 13. Endless retry, live health colours, themes, generated art
+
+* **No give-up timeout.** `EngineConfig.no_peers_timeout` and
+  `no_progress_timeout` now default to `0` (= disabled). A new engine test runs
+  a torrent with no reachable peers for 1.5 s and asserts the engine is still
+  waiting (not stopped, no error), then stops it; another asserts the defaults.
+  Trackers are still re-announced every ≤60 s while starved, so waiting is not
+  passive. `--give-up-after N` restores the old behaviour.
+* **Red means something is wrong.** The badge row uses three states: green for
+  healthy (`no upload`, `no open port`, `hash-verified`, `ClamAV on`,
+  `sandboxed`), amber for attention (active share), red for dangerous
+  (`VPN off` or configured VPN down, `no antivirus`, `unsandboxed`, `port
+  open`). Job rows are tinted green/red/grey and the progress bar switches to a
+  red style on error, amber while waiting for peers.
+* **Themes.** Four palettes (Midnight, Graphite, Nord, Daylight) in
+  `torrentguard/theme.py`; switching rebuilds the window live and persists to
+  `~/.config/torrentguard/settings.json` (0600). Verified visually in both dark
+  and light: [main-jobs.png](screenshots/main-jobs.png),
+  [main-jobs-light.png](screenshots/main-jobs-light.png).
+* **Generated art.** The app icon and header strip were produced with the
+  local Short Studio image service (`POST 127.0.0.1:8790/generate`, model
+  `realvis-xl-lightning`), then cropped/composited with Pillow into
+  `assets/icon.png`, `icon-64.png`, `header.png` and the desktop icon. The
+  runtime only loads PNGs — no model, GPU or network at start.
+
+Full suite: **189 tests pass**.
+
+## 14. Incident during verification
 
 While cleaning up the headless test compositor, a pattern-match killed the
 desktop session's own `kwin_wayland`/`Xwayland` instead of only the test ones.

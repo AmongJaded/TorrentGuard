@@ -16,21 +16,44 @@ from tkinter import filedialog, messagebox, ttk
 
 from . import guard, netshield
 from .appstate import AppState, Phase, Settings, human, human_time
+from .theme import LABELS as THEME_LABELS
+from .theme import name_of, palette
 
-BG = "#14161a"
-PANEL = "#1d2027"
-FG = "#e8e9ec"
-MUTED = "#8d93a1"
-OK = "#3ec46b"
-WARN = "#e2b13c"
-BAD = "#e5534b"
-ACCENT = "#4c8dff"
+# filled in by _use_theme() before any widget is built
+BG = PANEL = PANEL_ALT = FIELD = FG = MUTED = OK = WARN = BAD = ACCENT = ""
+ACCENT_FG = BORDER = SELECTION = BANNER = ""
+
+
+def _mix(colour: str, other: str, amount: float) -> str:
+    """Blend two #rrggbb colours (amount=0 -> colour, 1 -> other)."""
+    try:
+        a = tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
+        b = tuple(int(other[i:i + 2], 16) for i in (1, 3, 5))
+    except (ValueError, IndexError):
+        return colour
+    out = tuple(round(x + (y - x) * amount) for x, y in zip(a, b))
+    return "#%02x%02x%02x" % out
+
+
+def _use_theme(name: str) -> str:
+    global BG, PANEL, PANEL_ALT, FIELD, FG, MUTED, OK, WARN, BAD, ACCENT
+    global ACCENT_FG, BORDER, SELECTION, BANNER
+    name = name_of(name)
+    p = palette(name)
+    BG, PANEL, PANEL_ALT = p["bg"], p["panel"], p["panel_alt"]
+    FIELD, FG, MUTED = p["field"], p["fg"], p["muted"]
+    OK, WARN, BAD = p["ok"], p["warn"], p["bad"]
+    ACCENT, ACCENT_FG = p["accent"], p["accent_fg"]
+    BORDER, SELECTION = p["border"], p["selection"]
+    BANNER = p["header"]
+    return name
 
 
 class TorrentGuardGUI:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.state = AppState()
+        self._theme = _use_theme(self.state.settings.theme)
         self.state.on_change = self._schedule
         self._dirty = True
         self._job_sig: tuple = ()
@@ -49,145 +72,174 @@ class TorrentGuardGUI:
             style.theme_use("clam")
         except tk.TclError:
             pass
-        style.configure(".", background=BG, foreground=FG, fieldbackground=PANEL,
-                        font=("DejaVu Sans", 11))
+        hover = _mix(PANEL_ALT, "#ffffff", 0.08)
+        pressed = _mix(PANEL_ALT, "#000000", 0.15)
+        style.configure(".", background=BG, foreground=FG, fieldbackground=FIELD,
+                        font=("DejaVu Sans", 11), bordercolor=BORDER,
+                        focuscolor=ACCENT)
         style.configure("TFrame", background=BG)
         style.configure("Panel.TFrame", background=PANEL)
+        style.configure("Card.TFrame", background=PANEL_ALT, relief="flat")
         style.configure("TLabel", background=BG, foreground=FG)
         style.configure("Muted.TLabel", background=BG, foreground=MUTED)
         style.configure("Panel.TLabel", background=PANEL, foreground=FG)
         style.configure("PanelMuted.TLabel", background=PANEL, foreground=MUTED)
+        style.configure("CardValue.TLabel", background=PANEL_ALT, foreground=FG,
+                        font=("DejaVu Sans", 15, "bold"))
+        style.configure("CardLabel.TLabel", background=PANEL_ALT, foreground=MUTED,
+                        font=("DejaVu Sans", 9))
         style.configure("Title.TLabel", background=BG, foreground=FG,
-                        font=("DejaVu Sans", 20, "bold"))
+                        font=("DejaVu Sans", 21, "bold"))
         style.configure("Sub.TLabel", background=BG, foreground=MUTED)
         style.configure("JobTitle.TLabel", background=PANEL, foreground=FG,
                         font=("DejaVu Sans", 14, "bold"))
-        style.configure("TButton", padding=(10, 6), background="#262a33",
-                        foreground=FG, bordercolor="#343945")
+        style.configure("TButton", padding=(10, 6), background=PANEL_ALT,
+                        foreground=FG, bordercolor=BORDER, focuscolor=ACCENT)
         style.map("TButton",
-                  background=[("active", "#323845"), ("pressed", "#1b1f27")],
-                  foreground=[("disabled", "#5c6270")])
+                  background=[("active", hover), ("pressed", pressed)],
+                  foreground=[("disabled", MUTED)])
         style.configure("Accent.TButton", padding=(12, 7), background=ACCENT,
-                        foreground="#0b0d10",
+                        foreground=ACCENT_FG, bordercolor=ACCENT,
                         font=("DejaVu Sans", 11, "bold"))
         style.map("Accent.TButton",
-                  background=[("active", "#77a7ff"), ("pressed", "#3a72d6")])
-        style.configure("Panel.TCheckbutton", background=PANEL, foreground=FG)
+                  background=[("active", _mix(ACCENT, "#ffffff", 0.18)),
+                              ("pressed", _mix(ACCENT, "#000000", 0.15))],
+                  foreground=[("active", ACCENT_FG), ("pressed", ACCENT_FG)])
+        style.configure("Panel.TCheckbutton", background=PANEL, foreground=FG,
+                        focuscolor=ACCENT)
         style.map("Panel.TCheckbutton",
                   background=[("active", PANEL)],
-                  foreground=[("disabled", "#5c6270")])
-        style.configure("TCheckbutton", background=BG, foreground=FG)
+                  foreground=[("disabled", MUTED)])
+        style.configure("TCheckbutton", background=BG, foreground=FG,
+                        focuscolor=ACCENT)
         style.configure("Treeview", background=PANEL, fieldbackground=PANEL,
-                        foreground=FG, rowheight=26, borderwidth=0)
-        style.configure("Treeview.Heading", background="#262a33", foreground=FG,
-                        font=("DejaVu Sans", 10, "bold"))
-        style.map("Treeview", background=[("selected", "#2b3a55")])
-        style.configure("TProgressbar", background=OK, troughcolor="#0f1115",
+                        foreground=FG, rowheight=27, borderwidth=0)
+        style.configure("Treeview.Heading", background=PANEL_ALT, foreground=FG,
+                        font=("DejaVu Sans", 10, "bold"), borderwidth=0)
+        style.map("Treeview", background=[("selected", SELECTION)],
+                  foreground=[("selected", FG)])
+        for name, colour in (("Gov", OK), ("Bad", BAD), ("Wait", WARN)):
+            style.configure(f"{name}.Horizontal.TProgressbar", background=colour,
+                            troughcolor=FIELD, bordercolor=PANEL,
+                            lightcolor=colour, darkcolor=colour, borderwidth=0)
+        style.configure("TProgressbar", background=OK, troughcolor=FIELD,
                         bordercolor=PANEL, lightcolor=OK, darkcolor=OK,
                         borderwidth=0)
-        style.configure("TNotebook", background=BG, bordercolor="#2a2e38",
+        style.configure("TNotebook", background=BG, bordercolor=BORDER,
                         tabmargins=(2, 4, 2, 0))
         style.configure("TNotebook.Tab", background=PANEL, foreground=MUTED,
-                        padding=(16, 7), font=("DejaVu Sans", 10, "bold"))
+                        padding=(16, 7), font=("DejaVu Sans", 10, "bold"),
+                        bordercolor=BORDER)
         style.map("TNotebook.Tab",
-                  background=[("selected", "#2b3a55")],
+                  background=[("selected", SELECTION)],
                   foreground=[("selected", FG)])
-        style.configure("TEntry", fieldbackground="#0f1115", foreground=FG,
-                        insertcolor=FG)
+        style.configure("TEntry", fieldbackground=FIELD, foreground=FG,
+                        insertcolor=FG, bordercolor=BORDER)
+        style.configure("TCombobox", fieldbackground=FIELD, background=PANEL_ALT,
+                        foreground=FG, arrowcolor=FG)
+        style.map("TCombobox", fieldbackground=[("readonly", FIELD)],
+                  foreground=[("readonly", FG)])
+        style.configure("Vertical.TScrollbar", background=PANEL_ALT,
+                        troughcolor=PANEL, arrowcolor=MUTED, bordercolor=PANEL)
 
     # -- construction ----------------------------------------------------
     def _build(self) -> None:
         self.root.title("TorrentGuard — downloads")
         self.root.configure(bg=BG)
-        self.root.geometry("1180x760")
-        self.root.minsize(900, 600)
+        self.root.geometry("1200x820")
+        self.root.minsize(960, 640)
         self._apply_styles()
 
-        outer = ttk.Frame(self.root, padding=14)
+        outer = ttk.Frame(self.root, padding=(14, 10))
         outer.pack(fill="both", expand=True)
 
-        head = ttk.Frame(outer)
-        head.pack(fill="x")
-        ttk.Label(head, text="TorrentGuard", style="Title.TLabel").pack(side="left")
-        ttk.Label(head, text="   download-only · hash-verified · malware firewall",
-                  style="Sub.TLabel").pack(side="left", pady=(8, 0))
-        self._badge_labels: list[tk.Label] = []
-        self.badges = ttk.Frame(outer)
-        self.badges.pack(fill="x", pady=(6, 0))
+        self._build_header(outer)
 
-        # toolbar
         bar = ttk.Frame(outer)
-        bar.pack(fill="x", pady=(12, 8))
-        ttk.Button(bar, text="＋ Add torrent…", style="Accent.TButton",
+        bar.pack(fill="x", pady=(9, 7))
+        ttk.Button(bar, text="＋  Add torrent…", style="Accent.TButton",
                    command=self._add_torrent).pack(side="left")
-        ttk.Button(bar, text="Paste magnet…", command=self._paste_magnet).pack(
-            side="left", padx=(8, 0))
-        ttk.Button(bar, text="Settings…", command=self._open_settings).pack(
-            side="left", padx=(8, 0))
-        ttk.Button(bar, text="Scan download folder",
+        ttk.Button(bar, text="Paste magnet…",
+                   command=self._paste_magnet).pack(side="left", padx=(8, 0))
+        ttk.Button(bar, text="Settings…",
+                   command=self._open_settings).pack(side="left", padx=(8, 0))
+        ttk.Button(bar, text="Scan folder",
                    command=self._scan_folder).pack(side="left", padx=(8, 0))
         self.active_label = ttk.Label(bar, text="", style="Muted.TLabel")
         self.active_label.pack(side="right")
 
-        # jobs table
-        jobs_frame = ttk.Frame(outer, style="Panel.TFrame", padding=(10, 8))
+        jobs_frame = ttk.Frame(outer, style="Panel.TFrame", padding=(12, 8))
         jobs_frame.pack(fill="both", expand=True)
         top = ttk.Frame(jobs_frame, style="Panel.TFrame")
         top.pack(fill="x")
         ttk.Label(top, text="Downloads", style="Panel.TLabel",
-                  font=("DejaVu Sans", 12, "bold")).pack(side="left")
-        ttk.Button(top, text="Stop", command=self._stop_selected).pack(side="right")
-        ttk.Button(top, text="Open folder",
-                   command=self._open_folder).pack(side="right", padx=6)
-        ttk.Button(top, text="Peers…", command=self._peers_selected).pack(
-            side="right", padx=6)
-        ttk.Button(top, text="Share", command=self._share_selected).pack(
-            side="right", padx=6)
-        ttk.Button(top, text="Remove", command=self._remove_selected).pack(
-            side="right", padx=6)
-        ttk.Button(top, text="Clear finished",
-                   command=self._clear_finished).pack(side="right", padx=6)
+                  font=("DejaVu Sans", 13, "bold")).pack(side="left")
+        for text, command in (("Stop", self._stop_selected),
+                              ("Open folder", self._open_folder),
+                              ("Peers…", self._peers_selected),
+                              ("Share", self._share_selected),
+                              ("Remove", self._remove_selected),
+                              ("Clear finished", self._clear_finished)):
+            ttk.Button(top, text=text, command=command).pack(
+                side="right", padx=4)
 
         wrap = ttk.Frame(jobs_frame, style="Panel.TFrame")
-        wrap.pack(fill="both", expand=True, pady=(8, 0))
+        wrap.pack(fill="both", expand=True, pady=(10, 0))
         self.tree = ttk.Treeview(
             wrap, columns=("kind", "name", "status", "percent", "speed", "peers",
                            "downloaded", "added"),
-            show="headings", selectmode="browse", height=10)
+            show="headings", selectmode="browse", height=7)
         for col, label, width in (
-                ("kind", "Kind", 70), ("name", "Name", 300), ("status", "Status", 90),
-                ("percent", "%", 70), ("speed", "Speed", 100),
-                ("peers", "Peers", 70), ("downloaded", "Downloaded", 110),
-                ("added", "Added", 80)):
+                ("kind", "Kind", 78), ("name", "Name", 310),
+                ("status", "Status", 100), ("percent", "%", 74),
+                ("speed", "Speed", 110), ("peers", "Peers", 72),
+                ("downloaded", "Downloaded", 120), ("added", "Added", 84)):
             self.tree.heading(col, text=label)
             self.tree.column(col, width=width,
                              anchor="w" if col == "name" else "center")
+        self.tree.tag_configure("running", foreground=OK)
+        self.tree.tag_configure("error", foreground=BAD)
+        self.tree.tag_configure("done", foreground=MUTED)
+        self.tree.tag_configure("stopped", foreground=MUTED)
+        self.tree.tag_configure("odd", background=_mix(PANEL, PANEL_ALT, 0.45))
         scroll = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self._select_changed())
 
-        # details
-        details = ttk.Frame(outer, style="Panel.TFrame", padding=12)
-        details.pack(fill="x", pady=(8, 0))
+        details = ttk.Frame(outer, style="Panel.TFrame", padding=(14, 10))
+        details.pack(fill="x", pady=(10, 0))
         self.job_title = ttk.Label(details, text="No download selected",
                                    style="JobTitle.TLabel")
         self.job_title.pack(anchor="w")
-        self.job_status = ttk.Label(details, text="", style="PanelMuted.TLabel")
-        self.job_status.pack(anchor="w", pady=(2, 6))
-        self.progress = ttk.Progressbar(details, mode="determinate", maximum=100)
+        self.job_status = tk.Label(details, text="", bg=PANEL, fg=MUTED,
+                                   font=("DejaVu Sans", 10), anchor="w")
+        self.job_status.pack(fill="x", pady=(3, 8))
+        self.progress = ttk.Progressbar(details, mode="determinate", maximum=100,
+                                        style="Gov.Horizontal.TProgressbar")
         self.progress.pack(fill="x")
-        self.spark = tk.Canvas(details, height=54, bg="#0f1115",
+
+        cards = ttk.Frame(details, style="Panel.TFrame")
+        cards.pack(fill="x", pady=(8, 0))
+        self.card_speed = self._card(cards, "Speed")
+        self.card_peers = self._card(cards, "Peers")
+        self.card_downloaded = self._card(cards, "Downloaded")
+        self.card_eta = self._card(cards, "ETA")
+        for card in (self.card_speed, self.card_peers, self.card_downloaded,
+                     self.card_eta):
+            card[0].pack(side="left", fill="x", expand=True, padx=(0, 6))
+
+        self.spark = tk.Canvas(details, height=48, bg=FIELD,
                                highlightthickness=0)
         self.spark.pack(fill="x", pady=(8, 0))
 
-        # log
         logframe = ttk.Frame(outer, style="Panel.TFrame", padding=8)
         logframe.pack(fill="x", pady=(8, 0))
-        self.log_text = tk.Text(logframe, height=5, bg="#0f1115", fg=MUTED,
+        self.log_text = tk.Text(logframe, height=3, bg=FIELD, fg=MUTED,
                                 relief="flat", font=("DejaVu Sans Mono", 9),
-                                insertbackground=FG, wrap="word")
+                                insertbackground=FG, wrap="word",
+                                borderwidth=0, highlightthickness=0)
         log_scroll = ttk.Scrollbar(logframe, orient="vertical",
                                    command=self.log_text.yview)
         self.log_text.configure(yscrollcommand=log_scroll.set)
@@ -196,6 +248,70 @@ class TorrentGuardGUI:
 
         self._refresh_badges()
         self._refresh_jobs()
+
+    def _build_header(self, outer: ttk.Frame) -> None:
+        assets = os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "assets")
+        banner_path = os.path.join(assets, "header.png")
+        icon_path = os.path.join(assets, "icon-64.png")
+        self.header_img = None
+        self.icon_img = None
+        if os.path.isfile(icon_path):
+            try:
+                self.icon_img = tk.PhotoImage(file=icon_path)
+            except tk.TclError:
+                self.icon_img = None
+        if os.path.isfile(banner_path):
+            try:
+                self.header_img = tk.PhotoImage(file=banner_path)
+            except tk.TclError:
+                self.header_img = None
+        if self.header_img is not None:
+            canvas = tk.Canvas(outer, height=self.header_img.height(),
+                               bg=BANNER, highlightthickness=0, bd=0)
+            canvas.pack(fill="x")
+            canvas.create_image(0, 0, anchor="nw", image=self.header_img)
+            x = 24
+            if self.icon_img is not None:
+                canvas.create_image(x, self.header_img.height() // 2,
+                                    anchor="w", image=self.icon_img)
+                x += self.icon_img.width() + 16
+            canvas.create_text(x, self.header_img.height() // 2 - 14,
+                               text="TorrentGuard", fill="#f2f5fa", anchor="w",
+                               font=("DejaVu Sans", 23, "bold"))
+            canvas.create_text(x + 2, self.header_img.height() // 2 + 16,
+                               text="download-only · hash-verified · "
+                                    "malware firewall",
+                               fill="#a9b6c9", anchor="w",
+                               font=("DejaVu Sans", 10))
+            self.badges = tk.Frame(outer, bg=BG)
+            self.badges.pack(fill="x", pady=(8, 0))
+        else:
+            head = tk.Frame(outer, bg=BANNER)
+            head.pack(fill="x")
+            inner = tk.Frame(head, bg=BANNER)
+            inner.pack(fill="x", padx=20, pady=16)
+            if self.icon_img is not None:
+                tk.Label(inner, image=self.icon_img, bg=BANNER).pack(side="left")
+            text = tk.Frame(inner, bg=BANNER)
+            text.pack(side="left", padx=(14, 0))
+            tk.Label(text, text="TorrentGuard", bg=BANNER, fg=FG,
+                     font=("DejaVu Sans", 22, "bold")).pack(anchor="w")
+            tk.Label(text, text="download-only · hash-verified · "
+                                "malware firewall", bg=BANNER, fg=MUTED,
+                     font=("DejaVu Sans", 10)).pack(anchor="w")
+            self.badges = tk.Frame(head, bg=BANNER)
+            self.badges.pack(fill="x", padx=20, pady=(0, 12))
+        self._badge_labels: list[tk.Label] = []
+
+    def _card(self, parent: ttk.Frame, caption: str):
+        frame = tk.Frame(parent, bg=PANEL_ALT, padx=12, pady=7)
+        value = tk.Label(frame, text="—", bg=PANEL_ALT, fg=FG,
+                         font=("DejaVu Sans", 15, "bold"), anchor="w")
+        value.pack(anchor="w")
+        tk.Label(frame, text=caption.upper(), bg=PANEL_ALT, fg=MUTED,
+                 font=("DejaVu Sans", 8, "bold"), anchor="w").pack(anchor="w")
+        return frame, value
 
     # -- polling ---------------------------------------------------------
     def _schedule(self) -> None:
@@ -216,34 +332,49 @@ class TorrentGuardGUI:
 
     def _refresh_badges(self) -> None:
         clam = guard.find_clamscan()
+        bwrap = bool(shutil.which("bwrap"))
         try:
-            audit = netshield.audit()
-            no_port = audit.get("no_listener", True)
+            no_port = netshield.audit().get("no_listener", True)
         except Exception:
             no_port = True
-        shares = [job for job in self._jobs.values()
-                  if job.get("kind") == "seed" and job.get("status") == "running"]
+        running = [job for job in self._jobs.values()
+                   if job.get("status") == "running"]
+        shares = [job for job in running if job.get("kind") == "seed"]
+        listening = [job for job in running
+                     if "--listen" in (job.get("argv") or [])]
+        settings = self.state.settings
+        vpn_state, vpn_label = 2, "VPN off"
+        if settings.vpn_iface:
+            try:
+                ok, _reason = netshield.make_vpn_guard(
+                    settings.vpn_iface, require=True)()
+            except Exception:
+                ok = False
+            vpn_state = 0 if ok else 2
+            vpn_label = (f"VPN {settings.vpn_iface}" if ok
+                         else f"VPN {settings.vpn_iface} down")
         badges = [
-            ("no upload" if not shares else f"sharing {len(shares)}", True),
-            ("no open port", no_port),
-            ("hash-verified", True),
-            ("ClamAV on" if clam else "heuristics only", bool(clam)),
-            ("sandboxed" if shutil.which("bwrap") else "no sandbox",
-             bool(shutil.which("bwrap"))),
-            ("VPN off" if not self.state.settings.vpn_iface
-             else f"VPN {self.state.settings.vpn_iface}", True),
+            ("no upload" if not shares else f"sharing {len(shares)}",
+             2 if shares else 0),
+            ("port open" if not no_port or listening else "no open port",
+             2 if (not no_port or listening) else 0),
+            ("hash-verified", 0),
+            ("ClamAV on" if clam else "no antivirus", 0 if clam else 2),
+            ("sandboxed" if bwrap else "unsandboxed", 0 if bwrap else 2),
+            (vpn_label, vpn_state),
         ]
         if len(badges) != len(self._badge_labels):
             for label in self._badge_labels:
                 label.destroy()
             self._badge_labels = []
-            for _text, _ok in badges:
-                label = tk.Label(self.badges, font=("DejaVu Sans", 10, "bold"),
-                                 bg=PANEL, fg=OK, padx=8, pady=3)
-                label.pack(side="left", padx=3)
+            for _text, _state in badges:
+                label = tk.Label(self.badges, font=("DejaVu Sans", 9, "bold"),
+                                 bg=PANEL_ALT, fg=OK, padx=9, pady=4)
+                label.pack(side="left", padx=(0, 5))
                 self._badge_labels.append(label)
-        for label, (text, ok) in zip(self._badge_labels, badges):
-            label.configure(text=f" {text} ", fg=OK if ok else WARN)
+        for label, (text, state) in zip(self._badge_labels, badges):
+            colour = (OK, WARN, BAD)[state]
+            label.configure(text=f"● {text}", fg=colour)
 
     def _refresh_jobs(self) -> None:
         try:
@@ -259,16 +390,24 @@ class TorrentGuardGUI:
             self._job_sig = signature
             selected = self.tree.selection()[0] if self.tree.selection() else ""
             self.tree.delete(*self.tree.get_children())
-            for job in fetched:
+            glyphs = {"download": "↓ download", "seed": "↑ seed"}
+            for index, job in enumerate(fetched):
+                status = job.get("status", "?")
+                tag = ("running" if status == "running" else
+                       "error" if status in ("error", "failed") else
+                       "done" if status == "done" else "stopped")
+                shown = ("sharing" if job.get("kind") == "seed"
+                         and status == "running" else
+                         "complete" if status == "done" else status)
                 self.tree.insert(
                     "", "end", iid=job["id"],
-                    values=(job.get("kind", "?"),
-                            job.get("label", "?"),
-                            job.get("status", "?"),
+                    tags=(tag, "odd") if index % 2 else (tag,),
+                    values=(glyphs.get(job.get("kind"), job.get("kind", "?")),
+                            job.get("label", "?"), shown,
                             f"{job.get('percent', 0):.1f}%"
                             if job.get("kind") == "download" else "-",
                             f"{human(job.get('rate', 0))}/s"
-                            if job.get("status") == "running" else "-",
+                            if status == "running" else "-",
                             job.get("peers", "-"),
                             human(job.get("downloaded", 0)),
                             _age(job.get("started", 0))))
@@ -294,52 +433,95 @@ class TorrentGuardGUI:
         job = self._selected_job()
         if not job:
             self.job_title.configure(text="No download selected")
-            self.job_status.configure(text="add a torrent to start")
-            self.progress.configure(value=0)
+            self.job_status.configure(text="add a torrent to start", fg=MUTED)
+            self.progress.configure(value=0,
+                                    style="Gov.Horizontal.TProgressbar")
+            for _frame, value in (self.card_speed, self.card_peers,
+                                  self.card_downloaded, self.card_eta):
+                value.configure(text="—")
             self._draw_sparkline([])
             return
+        status = job.get("status", "?")
+        kind = job.get("kind", "download")
+        rate = job.get("rate", 0) or 0
+        peers = job.get("peers", 0) or 0
+        downloaded = job.get("downloaded", 0) or 0
+        total = job.get("size") or 0
         self.job_title.configure(
-            text=f"{job.get('label', '?')}   ·   {job.get('status', '?')}")
-        if job.get("kind") == "download":
-            text = self.state.job_progress_text(job)
-            if job.get("files"):
-                text += f"   ·   {job['files']} file(s)"
-        elif job.get("kind") == "seed":
-            text = (f"sharing · {human(job.get('uploaded', 0))} uploaded · "
-                    f"{job.get('peers', 0)} peer(s) · "
-                    f"{job.get('slots', 0)} slot(s)")
-        else:
-            text = job.get("status", "")
-        self.job_status.configure(text=text)
-        percent = 0.0
-        if job.get("kind") == "download":
+            text=f"{job.get('label', '?')}   ·   "
+                 f"{'sharing' if kind == 'seed' and status == 'running' else status}")
+        if kind == "download":
+            if status == "running":
+                text = f"{job.get('percent', 0):.1f}%"
+                if peers == 0:
+                    text += ("   ·   waiting for peers — it keeps retrying "
+                             "until you stop it")
+                else:
+                    text += f"   ·   {peers} peer(s) connected"
+                if job.get("files"):
+                    text += f"   ·   {job['files']} file(s)"
+            elif status == "done":
+                text = (f"complete — {human(downloaded)} downloaded"
+                        + (f"   ·   {job['files']} file(s)"
+                           if job.get("files") else ""))
+            else:
+                text = f"{status}: {job.get('error') or 'see the job log'}"
+            eta = ("--:--" if not (total and rate)
+                   else human_time(max(0, total - downloaded) / rate))
+            self.card_speed[1].configure(text=f"{human(rate)}/s")
+            self.card_peers[1].configure(text=f"{peers}")
+            self.card_downloaded[1].configure(
+                text=human(downloaded) + (f" / {human(total)}" if total else ""))
+            self.card_eta[1].configure(text=eta)
             percent = float(job.get("percent", 0) or 0)
-            if job.get("status") == "done":
+            if status == "done":
                 percent = 100.0
-        self.progress.configure(value=percent)
+        else:
+            text = (f"sharing · {human(job.get('uploaded', 0))} uploaded · "
+                    f"{peers} peer(s) · {job.get('slots', 0)} slot(s)")
+            self.card_speed[1].configure(text="—")
+            self.card_peers[1].configure(text=f"{peers}")
+            self.card_downloaded[1].configure(text="—")
+            self.card_eta[1].configure(text="—")
+            percent = 0.0
+        colour = (BAD if status in ("error", "failed") else
+                  OK if status == "done" else
+                  WARN if (kind == "download" and peers == 0
+                           and status == "running") else MUTED)
+        self.job_status.configure(text=text, fg=colour)
+        if status in ("error", "failed"):
+            bar_style = "Bad.Horizontal.TProgressbar"
+        elif status == "running" and peers == 0 and kind == "download":
+            bar_style = "Wait.Horizontal.TProgressbar"
+        else:
+            bar_style = "Gov.Horizontal.TProgressbar"
+        self.progress.configure(value=percent, style=bar_style)
         self._draw_sparkline(job.get("rate_history") or [])
 
     def _draw_sparkline(self, history: list) -> None:
         self.spark.delete("all")
         width = max(10, self.spark.winfo_width())
         height = max(10, self.spark.winfo_height())
-        self.spark.create_line(0, height - 1, width, height - 1,
-                               fill="#262a33")
+        for step in (1, 2, 3):
+            y = height * step / 4
+            self.spark.create_line(0, y, width, y, fill=_mix(FIELD, BORDER, 0.7))
         if not history:
-            self.spark.create_text(8, height // 2, anchor="w",
+            self.spark.create_text(10, height // 2, anchor="w",
                                    text="speed graph appears while downloading",
-                                   fill="#4b5261", font=("DejaVu Sans", 9))
+                                   fill=MUTED, font=("DejaVu Sans", 9))
             return
         peak = max(max(history), 1)
         step = width / max(1, len(history) - 1)
         points = []
         for index, value in enumerate(history):
-            x = index * step
-            y = height - 3 - (value / peak) * (height - 8)
-            points.extend([x, y])
+            points.append(index * step)
+            points.append(height - 4 - (value / peak) * (height - 12))
         if len(points) >= 4:
+            area = [0, height, *points, width, height]
+            self.spark.create_polygon(*area, fill=_mix(FIELD, OK, 0.22),
+                                      outline="")
             self.spark.create_line(*points, fill=OK, width=2, smooth=True)
-        self.spark.create_text(width - 6, 8, anchor="e",
+        self.spark.create_text(width - 8, 10, anchor="e",
                                text=f"peak {human(peak)}/s", fill=MUTED,
                                font=("DejaVu Sans", 9))
 
@@ -369,9 +551,9 @@ class TorrentGuardGUI:
         ttk.Label(dialog, text="Magnet link", style="TLabel").pack(
             anchor="w", padx=14, pady=(14, 4))
         var = tk.StringVar()
-        entry = tk.Entry(dialog, textvariable=var, bg="#0f1115", fg=FG,
+        entry = tk.Entry(dialog, textvariable=var, bg=FIELD, fg=FG,
                          insertbackground=FG, relief="flat",
-                         highlightthickness=1, highlightbackground="#2a2e38",
+                         highlightthickness=1, highlightbackground=BORDER,
                          font=("DejaVu Sans", 10))
         entry.pack(fill="x", padx=14, ipady=5)
         entry.focus_set()
@@ -469,7 +651,20 @@ class TorrentGuardGUI:
     def _open_settings(self) -> None:
         SettingsWindow(self.root, self.state, self)
 
+    def _apply_theme(self, name: str) -> None:
+        name = _use_theme(name)
+        self._theme = name
+        self.state.settings.theme = name
+        self.state.save_settings()
+        for child in list(self.root.winfo_children()):
+            child.destroy()
+        self._job_sig = ()
+        self._log_len = 0
+        self._build()
+        self.state.log(f"theme: {THEME_LABELS.get(name, name)}")
+
     def _on_close(self) -> None:
+        self.state.save_settings()
         running = sum(1 for job in self._jobs.values()
                       if job.get("status") == "running")
         if running:
@@ -553,7 +748,7 @@ class FileSelectDialog(tk.Toplevel):
         self.tree.tag_configure("danger", foreground=BAD)
         self.tree.tag_configure("caution", foreground=WARN)
         self.tree.tag_configure("safe", foreground=FG)
-        self.tree.tag_configure("off", foreground="#5c6270")
+        self.tree.tag_configure("off", foreground=MUTED)
         self.tree.bind("<ButtonRelease-1>", self._clicked)
 
         foot = ttk.Frame(self, style="Panel.TFrame", padding=12)
@@ -669,6 +864,7 @@ class SettingsWindow(tk.Toplevel):
         nb.pack(fill="both", expand=True, padx=12, pady=12)
         self._build_limits(nb)
         self._build_sharing(nb)
+        self._build_appearance(nb)
         self._build_background(nb)
 
     # limits -------------------------------------------------------------
@@ -731,9 +927,14 @@ class SettingsWindow(tk.Toplevel):
         folder = self.download_dir_var.get().strip()
         if folder:
             s.download_dir = os.path.abspath(os.path.expanduser(folder))
+        self.state.save_settings()
         self.state.log(f"settings saved: download {s.max_download_kbps:g} KiB/s, "
                        f"upload {s.max_upload_kbps:g} KiB/s, "
                        f"sandbox downloads={'on' if s.sandbox_downloads else 'off'}")
+        try:
+            self.status_label.configure(text="saved")
+        except AttributeError:
+            pass
 
     # sharing ------------------------------------------------------------
     def _build_sharing(self, nb: ttk.Notebook) -> None:
@@ -833,6 +1034,45 @@ class SettingsWindow(tk.Toplevel):
         self.share_status.configure(
             text=f"sharing as job {job_id}" if job_id else "could not start")
         self.app._refresh_jobs()
+
+    # appearance ---------------------------------------------------------
+    def _build_appearance(self, nb: ttk.Notebook) -> None:
+        tab = ttk.Frame(nb, style="Panel.TFrame", padding=16)
+        nb.add(tab, text="Appearance")
+        ttk.Label(tab, text="Theme", style="Panel.TLabel",
+                  font=("DejaVu Sans", 12, "bold")).grid(row=0, column=0,
+                                                         sticky="w")
+        ttk.Label(tab, text="Applies immediately and is remembered.",
+                  style="PanelMuted.TLabel").grid(row=1, column=0, columnspan=2,
+                                                  sticky="w", pady=(2, 12))
+        labels = list(THEME_LABELS.values())
+        current = THEME_LABELS.get(self.state.settings.theme, labels[0])
+        self.theme_var = tk.StringVar(value=current)
+        combo = ttk.Combobox(tab, textvariable=self.theme_var, values=labels,
+                             state="readonly", width=26)
+        combo.grid(row=2, column=0, sticky="w")
+        ttk.Button(tab, text="Apply theme", style="Accent.TButton",
+                   command=self._apply_theme).grid(row=2, column=1, sticky="w",
+                                                   padx=10)
+        self.theme_note = ttk.Label(tab, text="", style="PanelMuted.TLabel")
+        self.theme_note.grid(row=3, column=0, columnspan=2, sticky="w",
+                             pady=(14, 0))
+        ttk.Label(tab, text="The app icon and header art were generated with the "
+                            "local Short Studio image model.",
+                  style="PanelMuted.TLabel", wraplength=640).grid(
+            row=4, column=0, columnspan=2, sticky="w", pady=(18, 0))
+        self.status_label = ttk.Label(tab, text="", style="PanelMuted.TLabel")
+        self.status_label.grid(row=5, column=0, columnspan=2, sticky="w",
+                               pady=(10, 0))
+
+    def _apply_theme(self) -> None:
+        label = self.theme_var.get()
+        key = next((k for k, v in THEME_LABELS.items() if v == label), None)
+        if not key:
+            return
+        self.state.settings.theme = key
+        self.state.save_settings()
+        self.app._apply_theme(key)   # rebuilds the main window (and this dialog)
 
     # background ---------------------------------------------------------
     def _build_background(self, nb: ttk.Notebook) -> None:

@@ -292,5 +292,27 @@ class TestNoTrackers(unittest.IsolatedAsyncioTestCase):
         self.assertIn("no usable trackers", snap["error"])
 
 
+class TestWaitForever(unittest.IsolatedAsyncioTestCase):
+    def test_defaults_never_give_up(self):
+        config = EngineConfig(download_dir="/tmp/x")
+        self.assertEqual(config.no_peers_timeout, 0.0)
+        self.assertEqual(config.no_progress_timeout, 0.0)
+
+    async def test_no_peers_keeps_waiting_until_stopped(self):
+        meta, _payload = torrent_with_files([(["f.bin"], b"x" * 5000)])
+        tmp = tempfile.mkdtemp(prefix="tg-wait-")
+        engine = Engine(meta, EngineConfig(download_dir=tmp,
+                                           report_interval=0.1))
+        task = asyncio.create_task(engine.run())
+        try:
+            await asyncio.sleep(1.5)
+            self.assertFalse(engine.stopped.is_set())
+            self.assertFalse(engine.done.is_set())
+            self.assertEqual(engine.error, "")
+        finally:
+            engine.stopped.set()
+            await asyncio.wait_for(task, timeout=10)
+
+
 if __name__ == "__main__":
     unittest.main()

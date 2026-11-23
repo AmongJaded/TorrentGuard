@@ -22,6 +22,7 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 
+from . import config as config_mod
 from . import jobs, magnet, metainfo, netshield, signatures, upload_user
 from .metainfo import MetaInfo
 from .signatures import Risk
@@ -51,6 +52,7 @@ class Settings:
     vpn_iface: str | None = None
     require_vpn: bool = False
     magnet_timeout: float = 40.0
+    theme: str = "midnight"
     magnet_peer_hints: list[tuple[str, int]] = field(default_factory=list)
 
 
@@ -91,9 +93,13 @@ def human_time(seconds: float | None) -> str:
     return f"{seconds // 3600}h {(seconds % 3600) // 60:02d}m"
 
 
+def load_settings() -> Settings:
+    return config_mod.apply_dict(Settings(), config_mod.load())
+
+
 class AppState:
     def __init__(self, settings: Settings | None = None) -> None:
-        self.settings = settings or Settings()
+        self.settings = settings or load_settings()
         self.phase = Phase.IDLE
         self.meta: MetaInfo | None = None
         self.source = ""
@@ -104,6 +110,9 @@ class AppState:
         self.selected_job = ""
         self.on_change = None
         self._lock = threading.Lock()
+
+    def save_settings(self) -> bool:
+        return config_mod.save(config_mod.settings_dict(self.settings))
 
     # -- plumbing --------------------------------------------------------
     def log(self, message: str) -> None:

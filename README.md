@@ -115,11 +115,25 @@ The main window shows **downloads**, not file lists:
 
   ![settings window](docs/screenshots/settings.png)
 
+* **It waits as long as it takes.** There is no stall give-up: if a swarm is
+  slow, choking or empty, the download keeps announcing and retrying until you
+  stop it (the tray shows `waiting for peers`). `--give-up-after SECONDS` brings
+  back an optional timeout; the default is forever.
+* **Problems are red.** The badge row is a live health strip: `VPN off` (or a
+  configured VPN that is down), missing ClamAV, missing sandbox and an open port
+  are red; shares are amber; healthy checks are green. Job rows are coloured by
+  state, and a stalled/erroring download turns its progress bar red.
+* **Themes.** Settings → Appearance offers Midnight, Graphite, Nord and
+  Daylight; the choice applies instantly and is remembered in
+  `~/.config/torrentguard/settings.json` ([light theme](docs/screenshots/main-jobs-light.png)).
 * **Closing the window does not stop anything.** Downloads and shares are
   detached jobs; the app asks before closing while jobs run, sends a desktop
   notification when one finishes, and reopening TorrentGuard shows them again.
   (A tray icon would need the AppIndicator typelib, which this system does not
   ship — closing/reopening is the equivalent, without a new dependency.)
+* The shield icon and header art were generated with the local Short Studio
+  diffusion service (`/home/deck/MoneyPrinterTurbo`), then composed into
+  `assets/` — no external assets, no network calls at runtime.
 
 ### Sharing, limits, scheduling
 
@@ -216,6 +230,9 @@ torrentguard download pack.torrent --only-ext mp4,mkv,flac
 
 # refuse to run unless a VPN interface is up, and bind to it
 torrentguard download x.torrent --vpn wg0 --require-vpn
+
+# optional: give up after N seconds without progress (default: wait forever)
+torrentguard download big.torrent --give-up-after 600
 
 # resume is automatic; --recheck re-hashes what is already on disk
 torrentguard download big.torrent --recheck

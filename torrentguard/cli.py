@@ -400,6 +400,8 @@ def _cmd_download(args: argparse.Namespace) -> int:
         resume=not args.no_resume,
         recheck=args.recheck,
         read_timeout=args.read_timeout,
+        no_progress_timeout=args.give_up_after,
+        no_peers_timeout=args.give_up_after,
     )
     store = Storage(meta, download_dir, selection=selection)
     engine = Engine(meta, cfg, store=store, vpn_check=vpn_guard)
@@ -851,6 +853,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_dl.add_argument("--quiet", action="store_true")
     p_dl.add_argument("--no-resume", action="store_true",
                       help="ignore pieces verified in an earlier run")
+    p_dl.add_argument("--give-up-after", type=float, default=0.0, metavar="SECONDS",
+                      help="stop after this long without progress (default 0: "
+                           "wait forever, until you stop it)")
     p_dl.add_argument("--recheck", action="store_true",
                       help="re-hash files already on disk instead of trusting "
                            "the saved progress")

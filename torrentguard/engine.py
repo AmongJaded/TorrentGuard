@@ -69,8 +69,9 @@ class EngineConfig:
     announce_complete: bool = True
     resume: bool = True           # reuse pieces verified in an earlier run
     recheck: bool = False         # re-hash everything on disk instead of trusting state
-    no_peers_timeout: float = 90.0
-    no_progress_timeout: float = 120.0
+    # 0 = never give up: keep retrying trackers/peers until the user stops it
+    no_peers_timeout: float = 0.0
+    no_progress_timeout: float = 0.0
     report_interval: float = 0.5
     endgame_after: int = 4               # steal stale jobs when this few remain
     max_total_retries: int = 4
@@ -502,13 +503,15 @@ class Engine:
                 last_pieces = len(self.have)
                 last_bytes = self.stats["downloaded"]
                 last_progress = now
-            if not self.peers and not self.candidates:
+            if (not self.peers and not self.candidates
+                    and self.cfg.no_peers_timeout > 0):
                 if now - start > self.cfg.no_peers_timeout:
                     self.error = ("no peers found for this torrent "
                                   "(trackers returned nothing or are unreachable)")
                     self.stopped.set()
                     return
-            if now - last_progress > self.cfg.no_progress_timeout:
+            if (self.cfg.no_progress_timeout > 0
+                    and now - last_progress > self.cfg.no_progress_timeout):
                 choked = sum(1 for p in self.peers.values() if p.choked)
                 self.error = (f"stalled: no usable data for "
                               f"{int(now - last_progress)}s "
