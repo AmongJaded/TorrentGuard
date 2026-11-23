@@ -26,8 +26,11 @@ from urllib.parse import quote_from_bytes, urlparse
 
 from . import bencode
 
+DEFAULT_ANNOUNCE_PORT = 6881
+
 __all__ = [
     "TrackerError",
+    "DEFAULT_ANNOUNCE_PORT",
     "AnnounceResult",
     "announce",
     "build_query",
@@ -313,10 +316,45 @@ def _http_announce_sync(url: str, query: str, timeout: float) -> AnnounceResult:
     return _parse_http_body(body, url, started)
 
 
+def _udp_connect(sock, host: str, port_num: int, timeout: float) -> int:
+    """BEP 15 connect; retries with a fresh transaction id."""
+    last = "no reply"
+    for _attempt in range(3):
+        txn = int.from_bytes(os.urandom(4), "big")
+        request = struct.pack(">QII", UDP_PROTOCOL_ID, UDP_ACTION_CONNECT, txn)
+        sock.settimeout(max(0.5, timeout / 3))
+        try:
+            sock.sendto(request, (host, port_num))
+            reply, _ = sock.recvfrom(2048)
+        except socket.timeout:
+            last = "connect timed out"
+            continue
+        if len(reply) < 16:
+            last = "short connect reply"
+            continue
+        action, rtxn, connection_id = struct.unpack(">IIQ", reply[:16])
+        if action == UDP_ACTION_ERROR:
+            raise TrackerError(
+                "tracker error: " + reply[8:].decode("utf-8", "replace")[:200])
+        if rtxn != txn:
+            last = "transaction id mismatch"
+            continue
+        if action != UDP_ACTION_CONNECT:
+            last = "unexpected action"
+            continue
+        return connection_id
+    raise TrackerError(f"UDP tracker did not complete connect ({last})")
+
+
 def _udp_announce_sync(url: str, info_hash: bytes, peer_id: bytes, *,
                        port: int, uploaded: int, downloaded: int, left: int,
                        event: str, numwant: int, timeout: float) -> AnnounceResult:
-    """BEP 15 over a single outbound UDP socket."""
+    """BEP 15 over a single outbound UDP socket.
+
+    UDP is lossy: a single dropped datagram used to fail the whole announce
+    (observed in the wild: the same tracker answered one attempt in 0.8 s and
+    timed out on the next).  Both the connect and the announce are retried.
+    """
     parsed = urlparse(url)
     host, port_num = parsed.hostname, parsed.port or 80
     if not host:
@@ -326,68 +364,53 @@ def _udp_announce_sync(url: str, info_hash: bytes, peer_id: bytes, *,
     except OSError as exc:
         raise TrackerError(f"cannot resolve tracker: {exc}") from None
     started = time.monotonic()
-    deadline = started + timeout
+    last_error = "no reply"
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        sock.settimeout(max(0.5, timeout / 3))
-        txn = int.from_bytes(os.urandom(4), "big")
-        connect_req = struct.pack(">QII", UDP_PROTOCOL_ID, UDP_ACTION_CONNECT, txn)
-        connection_id = None
         for attempt in range(3):
-            sock.sendto(connect_req, (host, port_num))
             try:
-                reply, _ = sock.recvfrom(2048)
+                connection_id = _udp_connect(sock, host, port_num, timeout)
+            except TrackerError as exc:
+                last_error = str(exc)
+                continue
+            txn = int.from_bytes(os.urandom(4), "big")
+            request = struct.pack(
+                ">QII20s20sQQQIIIiH",
+                connection_id, UDP_ACTION_ANNOUNCE, txn, info_hash, peer_id,
+                max(0, downloaded), max(0, left), max(0, uploaded),
+                UDP_EVENT.get(event, 0), 0, 0,
+                -1 if numwant < 0 else max(0, min(numwant, MAX_PEERS)),
+                port & 0xFFFF,
+            )
+            sock.settimeout(max(0.8, timeout / 3))
+            try:
+                sock.sendto(request, (host, port_num))
+                reply, _ = sock.recvfrom(8192)
             except socket.timeout:
-                txn = int.from_bytes(os.urandom(4), "big")
-                connect_req = struct.pack(">QII", UDP_PROTOCOL_ID,
-                                          UDP_ACTION_CONNECT, txn)
+                last_error = "announce timed out"
                 continue
-            if len(reply) < 16:
+            if len(reply) < 8:
+                last_error = "truncated announce reply"
                 continue
-            action, rtxn, conn = struct.unpack(">IIQ", reply[:16])
+            action, rtxn = struct.unpack(">II", reply[:8])
             if action == UDP_ACTION_ERROR:
-                msg = reply[8:].decode("utf-8", "replace")[:200]
-                raise TrackerError(f"tracker error: {msg}")
-            if rtxn != txn or action != UDP_ACTION_CONNECT:
+                raise TrackerError(
+                    "tracker error: " + reply[8:].decode("utf-8", "replace")[:200])
+            if action != UDP_ACTION_ANNOUNCE:
+                last_error = "unexpected action"
                 continue
-            connection_id = conn
-            break
-        if connection_id is None:
-            raise TrackerError("UDP tracker did not complete connect")
-
-        txn = int.from_bytes(os.urandom(4), "big")
-        ev = UDP_EVENT.get(event, 0)
-        announce_req = struct.pack(
-            ">QII20s20sQQQIIIiH",
-            connection_id, UDP_ACTION_ANNOUNCE, txn, info_hash, peer_id,
-            max(0, downloaded), max(0, left), max(0, uploaded),
-            ev, 0, 0, -1 if numwant < 0 else max(0, min(numwant, MAX_PEERS)),
-            port & 0xFFFF,
-        )
-        sock.settimeout(max(0.5, (deadline - time.monotonic())))
-        try:
-            sock.sendto(announce_req, (host, port_num))
-            reply, _ = sock.recvfrom(8192)
-        except socket.timeout:
-            raise TrackerError("UDP tracker timed out") from None
-        if len(reply) < 8:
-            raise TrackerError("UDP tracker reply truncated")
-        action, rtxn = struct.unpack(">II", reply[:8])
-        if action == UDP_ACTION_ERROR:
-            msg = reply[8:].decode("utf-8", "replace")[:200]
-            raise TrackerError(f"tracker error: {msg}")
-        if action != UDP_ACTION_ANNOUNCE:
-            raise TrackerError("UDP tracker sent an unexpected action")
-        if rtxn != txn:
-            raise TrackerError("UDP tracker transaction id mismatch")
-        if len(reply) < 20:
-            raise TrackerError("UDP tracker announce reply truncated")
-        interval, leechers, seeders = struct.unpack(">III", reply[8:20])
-        peers = parse_peers(reply[20:])
-        result = AnnounceResult(
-            url=url, peers=peers, interval=interval if 0 < interval < 604800 else 1800,
-            seeders=seeders, leechers=leechers,
-            elapsed=time.monotonic() - started)
-        return result
+            if rtxn != txn:
+                last_error = "transaction id mismatch"
+                continue
+            if len(reply) < 20:
+                last_error = "truncated announce reply"
+                continue
+            interval, leechers, seeders = struct.unpack(">III", reply[8:20])
+            return AnnounceResult(
+                url=url, peers=parse_peers(reply[20:]),
+                interval=interval if 0 < interval < 604800 else 1800,
+                seeders=seeders, leechers=leechers,
+                elapsed=time.monotonic() - started)
+    raise TrackerError(f"UDP tracker timed out after 3 attempts ({last_error})")
 
 
 async def announce(url: str, info_hash: bytes, peer_id: bytes, *, port: int = 0,

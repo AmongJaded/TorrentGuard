@@ -67,7 +67,9 @@ class TestCli(unittest.TestCase):
                         "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
                         "--magnet-timeout", "2")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("no peers", result.stdout + result.stderr)
+        combined = result.stdout + result.stderr
+        self.assertIn("no peers", combined)
+        self.assertIn("carries no tracker", combined)
 
     def test_missing_file(self):
         result = run_cli("info", os.path.join(self.tmp, "nope.torrent"))

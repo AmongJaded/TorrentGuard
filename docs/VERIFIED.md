@@ -256,6 +256,27 @@ Two protocol bugs were found only by testing against real clients:
 Both are covered by tests (`test_magnet.py`), including a corrupt-metadata
 peer, a rejecting peer, an oversized-metadata peer and a peer without BEP 10.
 
+### Follow-up bug from a real user magnet
+
+Reported magnet: `btih:465d6a0e…b9590` with a single UDP tracker
+`open.tracker.cl:1337`. The app said "no peers found ... tracker timed out",
+yet a manual announce with a different port returned **80 peers / 3400 seeders**.
+Two defects:
+
+1. **No retry on the UDP announce.** A single lost datagram failed the whole
+   announce (UDP is lossy; the same tracker answered one attempt in 0.8 s and
+   dropped the next). Fixed: 3 connect attempts *and* 3 announce attempts with
+   fresh transaction ids.
+2. **Announced `port=0`.** Some trackers ignore announces with port 0. Default
+   is now 6881 (informational only, nothing listens); `--announce-port` still
+   overrides it.
+
+`--tracker` also now feeds magnet *resolution* (it previously only applied
+after metadata was fetched, which was useless for a magnet with a dead
+tracker), and the error lists the trackers that were tried.
+After the fix the reported magnet resolves in about a second (108 files,
+208.5 GiB, verified against the magnet's hash) and the whole suite is green.
+
 ## 9. Still not supported
 
 * **DHT (BEP 5)** is deliberately absent: it announces your IP to strangers and

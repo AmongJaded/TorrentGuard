@@ -55,7 +55,8 @@ def human_time(seconds: float | None) -> str:
 
 
 def load_source(source: str, *, magnet_timeout: float = 30.0,
-                peer_hints: list[tuple[str, int]] | None = None) -> MetaInfo:
+                peer_hints: list[tuple[str, int]] | None = None,
+                extra_trackers: list[str] | None = None) -> MetaInfo:
     source = source.strip().strip("'\"")
     if metainfo.looks_like_magnet(source):
         info = metainfo.parse_magnet(source)
@@ -63,6 +64,7 @@ def load_source(source: str, *, magnet_timeout: float = 30.0,
         try:
             meta = asyncio.run(magnet.metadata_from_magnet(
                 info, timeout=magnet_timeout, peer_hints=peer_hints,
+                extra_trackers=extra_trackers,
                 log=lambda msg: print(f"    {msg}")))
         except magnet.MagnetError as exc:
             raise TorrentError(str(exc)) from None
@@ -162,7 +164,8 @@ class ProgressPrinter:
 # --------------------------------------------------------------------------
 
 def cmd_info(args: argparse.Namespace) -> int:
-    meta = load_source(args.source, magnet_timeout=args.magnet_timeout)
+    meta = load_source(args.source, magnet_timeout=args.magnet_timeout,
+                       extra_trackers=args.tracker)
     selection = select_files(meta, safe=not args.all, only_ext=None,
                              all_files=args.all)
     print_preflight(meta, selection)
@@ -182,7 +185,7 @@ def cmd_download(args: argparse.Namespace) -> int:
             print("  --peer PORT must be a number", file=sys.stderr)
             return 1
     meta = load_source(args.source, magnet_timeout=args.magnet_timeout,
-                       peer_hints=hints)
+                       peer_hints=hints, extra_trackers=args.tracker)
     for extra in (args.tracker or []):
         if extra not in meta.trackers:
             meta.trackers.append(extra)
@@ -412,6 +415,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="show as if executables were selected")
     p_info.add_argument("--magnet-timeout", type=float, default=30.0,
                         help="seconds to wait for magnet metadata (default 30)")
+    p_info.add_argument("--tracker", action="append", default=None,
+                        metavar="URL", help="extra tracker to try while "
+                        "resolving a magnet (repeatable)")
     p_info.set_defaults(func=cmd_info)
 
     p_dl = sub.add_parser("download", help="download a .torrent")
@@ -448,7 +454,7 @@ def build_parser() -> argparse.ArgumentParser:
                       help="re-hash files already on disk instead of trusting "
                            "the saved progress")
     p_dl.add_argument("--announce-interval", type=int, default=900)
-    p_dl.add_argument("--announce-port", type=int, default=0,
+    p_dl.add_argument("--announce-port", type=int, default=6881,
                       help="port to advertise to trackers (nothing listens on "
                            "it; some trackers dislike 0)")
     p_dl.add_argument("--read-timeout", type=float, default=90.0)

@@ -216,6 +216,25 @@ Verified live against a real swarm: **Fedora Workstation 45, 2.72 GiB,
 SHA-256 is byte-identical to Fedora's published checksum. Details, commands and
 the two real bugs that this test found are in [docs/VERIFIED.md](docs/VERIFIED.md).
 
+## Troubleshooting
+
+**"no peers found for this magnet"** — the magnet's tracker did not return peers
+or the magnet has no tracker at all. UDP announces are now retried three times
+(a single dropped packet used to fail a whole magnet), so this usually means the
+tracker is down, rate-limiting you, or the swarm is empty. Add another tracker
+or use the `.torrent` file:
+
+```bash
+torrentguard download '<magnet>' --tracker udp://tracker.opentrackr.org:1337/announce
+```
+
+**A tracker rejects the announce** — the client advertises port 6881 by default,
+which is informational only (nothing listens on it). Some trackers are strict
+about the advertised port; override it with `--announce-port <n>`.
+
+**"display is 640x480" / GUI looks clipped** — only relevant to the headless
+render helper, not to normal use.
+
 ## Legal
 
 Use it for content you are allowed to download. It is a general BitTorrent

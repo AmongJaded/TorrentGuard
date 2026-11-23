@@ -60,7 +60,7 @@ class EngineConfig:
     read_timeout: float = 90.0
     request_timeout: float = 45.0
     announce_interval: int = 900
-    announce_port: int = 0        # informational only: nothing listens
+    announce_port: int = 6881     # informational only: nothing listens
     numwant: int = 100
     bind_address: str | None = None      # VPN interface IP; None = default route
     require_vpn: bool = False

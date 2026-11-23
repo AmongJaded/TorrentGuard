@@ -65,6 +65,21 @@ class TestMetadataFetch(unittest.IsolatedAsyncioTestCase):
         finally:
             await peer.stop()
 
+    async def test_extra_trackers_are_used_and_kept(self):
+        meta, raw, payload = build([(["a.bin"], b"a" * 5000)], announce=None)
+        peer = ExtPeer(meta, payload, raw)
+        await start(peer)
+        try:
+            m = metainfo.MagnetInfo(info_hash=meta.info_hash, name="demo",
+                                    trackers=[])
+            resolved = await magnet.metadata_from_magnet(
+                m, timeout=8, peer_hints=[("127.0.0.1", peer.port)],
+                extra_trackers=["udp://tracker.example:1337/announce"])
+            self.assertEqual(resolved.trackers,
+                             ["udp://tracker.example:1337/announce"])
+        finally:
+            await peer.stop()
+
     async def test_corrupt_metadata_rejected(self):
         meta, raw, payload = build([(["a.bin"], b"a" * 5000)])
         peer = ExtPeer(meta, payload, raw, corrupt_metadata=True)

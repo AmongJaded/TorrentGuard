@@ -1,6 +1,17 @@
 #!/usr/bin/env bash
-# TorrentGuard desktop app
-set -euo pipefail
+# TorrentGuard desktop app.
+# If it ever fails to start, the reason is appended to ~/.cache/torrentguard/gui.log
+set -uo pipefail
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
-exec python3 "$ROOT/TorrentGuard.py" "$@"
+LOGDIR="${XDG_CACHE_HOME:-$HOME/.cache}/torrentguard"
+mkdir -p "$LOGDIR"
+{
+    exec 3>&1
+    exec python3 "$ROOT/TorrentGuard.py" "$@" >&3 2>>"$LOGDIR/gui.log"
+} 2>>"$LOGDIR/gui.log"
+status=$?
+if [[ $status -ne 0 ]]; then
+    echo "TorrentGuard exited with status $status — see $LOGDIR/gui.log" >&2
+fi
+exit $status

@@ -100,13 +100,15 @@ class MetadataFetcher:
         self.log = log or (lambda _msg: None)
         self.attempted = 0
         self.rejected = 0
+        self.tracker_failures: list[str] = []
 
     # -- discovery -------------------------------------------------------
     async def _discover(self) -> list[tuple[str, int]]:
         peers: list[tuple[str, int]] = list(self.peer_hints)
         if self.trackers:
             results = await tracker.announce_all(
-                self.trackers, self.info_hash, self.peer_id, port=0,
+                self.trackers, self.info_hash, self.peer_id,
+                port=tracker.DEFAULT_ANNOUNCE_PORT,
                 uploaded=0, downloaded=0, left=1, event="started",
                 timeout=min(15.0, self.timeout))
             for result in results:
@@ -114,6 +116,8 @@ class MetadataFetcher:
                     self.log(f"tracker {result.url[:50]}: {len(result.peers)} peer(s)")
                     peers.extend(result.peers)
                 else:
+                    self.tracker_failures.append(
+                        f"{result.url[:60]}: {result.failure[:80]}")
                     self.log(f"tracker {result.url[:50]}: {result.failure[:70]}")
         seen: set[tuple[str, int]] = set()
         unique = []
@@ -262,10 +266,18 @@ class MetadataFetcher:
     async def fetch(self) -> bytes:
         peers = await self._discover()
         if not peers:
+            tried = (", ".join(t[:70] for t in self.trackers)
+                     or "this magnet carries no tracker at all")
+            detail = ""
+            if self.tracker_failures:
+                detail = " Failures: " + "; ".join(self.tracker_failures[:3])
             raise MagnetError(
-                "no peers found for this magnet. The link has no reachable "
-                "tracker (DHT is not enabled in this build), so the metadata "
-                "cannot be fetched. Use the site's .torrent download instead.")
+                f"no peers found for this magnet. Trackers tried: {tried}.{detail}\n"
+                "Add another tracker, e.g. "
+                "torrentguard download '<magnet>' --tracker "
+                "udp://tracker.opentrackr.org:1337/announce\n"
+                "or use the site's .torrent file. (DHT is deliberately "
+                "disabled in this client.)")
         self.log(f"asking {len(peers)} peer(s) for the torrent metadata")
         tasks = [asyncio.create_task(self._from_peer(ip, port)) for ip, port in peers]
         self.attempted = len(tasks)
@@ -315,8 +327,17 @@ def build_torrent_dict(info_bytes: bytes, info_hash: bytes,
 
 async def metadata_from_magnet(magnet: MagnetInfo, *, timeout: float = 30.0,
                                peer_hints: list[tuple[str, int]] | None = None,
+                               extra_trackers: list[str] | None = None,
                                log=None) -> MetaInfo:
-    """Resolve a magnet into a full MetaInfo (verified against its info hash)."""
+    """Resolve a magnet into a full MetaInfo (verified against its info hash).
+
+    `extra_trackers` are merged into the magnet's own list *before* discovery,
+    which is what makes a magnet with a dead or single tracker usable.
+    """
+    merged = list(dict.fromkeys(list(magnet.trackers)
+                               + [t for t in (extra_trackers or []) if t]))
+    magnet = MagnetInfo(info_hash=magnet.info_hash, name=magnet.name,
+                        trackers=merged)
     fetcher = MetadataFetcher(magnet.info_hash, make_peer_id(), magnet.trackers,
                               timeout=timeout, peer_hints=peer_hints, log=log)
     info_bytes = await fetcher.fetch()

@@ -156,6 +156,7 @@ class UdpTracker:
         self.sock.settimeout(0.2)
         self.port = self.sock.getsockname()[1]
         self.announces: list[tuple] = []
+        self.drop_announces = 0
         self.stop = False
         self.conn_id = 0x1122334455667788
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -175,6 +176,9 @@ class UdpTracker:
             if action == 0 and proto_id == tracker.UDP_PROTOCOL_ID:
                 self.sock.sendto(struct.pack(">IIQ", 0, txn, self.conn_id), addr)
             elif action == 1 and len(data) >= 98:
+                if self.drop_announces > 0:
+                    self.drop_announces -= 1
+                    continue
                 (conn, act, txn2, ih, pid, downloaded, left, uploaded,
                  ev, ip, key, numwant, port) = struct.unpack(">QII20s20sQQQIIIiH", data[:98])
                 self.announces.append(dict(conn=conn, ih=ih, pid=pid,
@@ -210,6 +214,19 @@ class TestUdpAnnounce(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(got["uploaded"], 0)
             self.assertEqual(got["event"], 2)  # started
             self.assertEqual(got["port"], 0)
+        finally:
+            srv.close()
+
+    async def test_udp_retries_after_a_lost_packet(self):
+        """A single dropped announce datagram must not fail the announce."""
+        srv = UdpTracker()
+        srv.drop_announces = 1
+        try:
+            url = f"udp://127.0.0.1:{srv.port}/announce"
+            res = await tracker.announce(url, INFO_HASH, PEER_ID, port=6881,
+                                         left=4096, event="started", timeout=6)
+            self.assertTrue(res.ok, res.failure)
+            self.assertEqual(res.peers, [("9.9.9.9", 80)])
         finally:
             srv.close()
 
