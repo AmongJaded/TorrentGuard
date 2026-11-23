@@ -1,3 +1,4 @@
+import asyncio
 import os
 import subprocess
 import sys
@@ -5,12 +6,16 @@ import tempfile
 import time
 import unittest
 
-from torrentguard import mktorrent, metainfo
+from torrentguard import mktorrent, metainfo, magnet
 from torrentguard.appstate import AppState, Settings, Phase, human
 from torrentguard.signatures import Risk
 
 import os as _os
 _os.environ.setdefault("TORRENTGUARD_DISABLE_CLAMAV", "1")
+import sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+
+from helpers import ExtPeer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TG_ROOT = os.path.dirname(HERE)
@@ -102,11 +107,12 @@ class TestPreflight(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("tracker", reason)
 
-    def test_magnet_rejected_clearly(self):
+    def test_magnet_is_accepted_and_starts_resolution(self):
         ok = self.state.open_torrent(
             "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567")
-        self.assertFalse(ok)
-        self.assertIn("Magnet", self.state.error)
+        self.assertTrue(ok)
+        self.assertEqual(self.state.phase, Phase.METADATA)
+        self.assertIn("magnet", self.state.progress_text().lower())
 
     def test_bad_file(self):
         path = os.path.join(self.tmp, "junk.torrent")
@@ -136,6 +142,53 @@ class TestPreflight(unittest.TestCase):
         self.assertEqual(human(999), "999 B")
         self.assertEqual(human(2048), "2.0 KiB")
         self.assertIn("GiB", human(5 * 1024 ** 3))
+
+
+class TestMagnetInApp(unittest.IsolatedAsyncioTestCase):
+    async def test_magnet_resolves_to_preflight(self):
+        payload = os.urandom(30_000)
+        raw = mktorrent.build_torrent(
+            "demo", [(["video.mkv"], payload), (["readme.txt"], b"hi")],
+            piece_length=16384, announce="http://127.0.0.1:1/announce")
+        meta = metainfo.parse_torrent(raw)
+        peer = ExtPeer(meta, payload, raw)
+        await peer.start()
+        try:
+            state = AppState(Settings(
+                download_dir=tempfile.mkdtemp(prefix="tg-mag-"),
+                peer_hints=[("127.0.0.1", peer.port)], magnet_timeout=8))
+            uri = ("magnet:?xt=urn:btih:" + meta.info_hash_hex +
+                   "&dn=demo&tr=http%3A%2F%2F127.0.0.1%3A1%2Fannounce")
+            self.assertTrue(state.open_torrent(uri))
+            self.assertEqual(state.phase, Phase.METADATA)
+            deadline = time.time() + 15
+            while time.time() < deadline and state.phase == Phase.METADATA:
+                await asyncio.sleep(0.05)
+            self.assertEqual(state.phase, Phase.PREFLIGHT, state.error)
+            self.assertIsNotNone(state.meta)
+            self.assertEqual(state.meta.info_hash, meta.info_hash)
+            self.assertEqual(len(state.rows), 2)
+            self.assertEqual(state.selected_files(), 2)
+            ok, reason = state.can_start()
+            self.assertTrue(ok, reason)
+        finally:
+            await peer.stop()
+
+    async def test_bad_magnet_is_rejected_immediately(self):
+        state = AppState(Settings(download_dir=tempfile.mkdtemp(prefix="tg-mag2-")))
+        self.assertFalse(state.open_torrent("magnet:?xt=urn:btih:zzz"))
+        self.assertEqual(state.phase, Phase.ERROR)
+
+    async def test_unresolvable_magnet_errors(self):
+        state = AppState(Settings(
+            download_dir=tempfile.mkdtemp(prefix="tg-mag3-"), magnet_timeout=2))
+        self.assertTrue(state.open_torrent(
+            "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"))
+        deadline = time.time() + 15
+        while time.time() < deadline and state.phase == Phase.METADATA:
+            await asyncio.sleep(0.05)
+        self.assertEqual(state.phase, Phase.ERROR)
+        self.assertIn("no peers", state.error)
 
 
 class TestEndToEnd(unittest.IsolatedAsyncioTestCase):

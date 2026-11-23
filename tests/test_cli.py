@@ -62,6 +62,13 @@ class TestCli(unittest.TestCase):
         self.assertIn("magnet", result.stderr.lower())
         self.assertIn(".torrent", result.stderr)
 
+    def test_magnet_without_trackers_fails_cleanly(self):
+        result = run_cli("info",
+                        "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+                        "--magnet-timeout", "2")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("no peers", result.stdout + result.stderr)
+
     def test_missing_file(self):
         result = run_cli("info", os.path.join(self.tmp, "nope.torrent"))
         self.assertEqual(result.returncode, 1)
@@ -90,6 +97,47 @@ class TestCli(unittest.TestCase):
                          os.path.join(self.tmp, "vpn"), "--require-vpn", "--yes")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("no anonymity VPN", result.stdout)
+
+    def test_magnet_download_end_to_end(self):
+        """magnet -> BEP9 metadata -> download -> scan, using a local peer."""
+        payload = os.urandom(80_000)
+        raw = mktorrent.build_torrent("magdemo", [(["f.bin"], payload)],
+                                      piece_length=16384)   # no tracker at all
+        tpath = os.path.join(self.tmp, "mag.torrent")
+        ppath = os.path.join(self.tmp, "mag_payload.bin")
+        with open(tpath, "wb") as fh:
+            fh.write(raw)
+        with open(ppath, "wb") as fh:
+            fh.write(payload)
+        meta = metainfo.parse_torrent(raw)
+        env = dict(os.environ)
+        env["PYTHONPATH"] = ROOT
+        env["TG_SEEDER_EXT"] = "1"
+        seed = subprocess.Popen(
+            [sys.executable, os.path.join(HERE, "seeder_main.py"), tpath, ppath],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
+        try:
+            line = seed.stdout.readline().strip()
+            self.assertTrue(line.startswith("PORT"), line)
+            port = int(line.split()[1])
+            out = os.path.join(self.tmp, "magout")
+            magnet = "magnet:?xt=urn:btih:" + meta.info_hash_hex + "&dn=magdemo"
+            result = run_cli("download", magnet, "-d", out,
+                             "--peer", "127.0.0.1", str(port), "--yes",
+                             "--magnet-timeout", "15")
+            self.assertEqual(result.returncode, 0,
+                             result.stdout + result.stderr)
+            self.assertIn("metadata received and verified", result.stdout)
+            self.assertIn("uploaded 0 bytes", result.stdout)
+            with open(os.path.join(out, "magdemo"), "rb") as fh:
+                self.assertEqual(fh.read(), payload)
+        finally:
+            seed.terminate()
+            try:
+                seed.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                seed.kill()
+            seed.stdout.close()
 
     def test_doctor(self):
         result = run_cli("doctor")

@@ -56,9 +56,13 @@ codebase is ~4,000 lines you can read.
 * **No upload means no ratio.** This client cannot be used on private trackers
   that require seeding; you will be kicked for zero upload. It is built for
   public torrents and for people who do not want to seed.
-* **No magnets/DHT yet.** Magnet links need DHT + extension metadata fetching;
-  that is deliberately not enabled in this build because it adds attack
-  surface. Every magnet page also offers a `.torrent` file — use that.
+* **Magnets work; DHT does not (on purpose).** A magnet is resolved with the
+  BEP 10 extension protocol + BEP 9 `ut_metadata`, and the fetched `info` dict
+  is checked against the magnet's info hash before anything is shown or
+  downloaded. Peer discovery still comes from the magnet's own trackers (or
+  `--peer`). There is no DHT: it announces your IP to strangers and adds a
+  whole protocol to the attack surface. If a magnet carries no tracker, use
+  the site's `.torrent` or add `--tracker`.
 
 ---
 
@@ -83,7 +87,8 @@ To add a menu entry and desktop shortcut:
 
 ![TorrentGuard preflight window](docs/screenshots/preflight.png)
 
-* Open a `.torrent` (button or type/paste the path).
+* Open a `.torrent` **or paste a magnet link** (metadata is fetched from peers
+  and verified against the link's info hash before the preflight is shown).
 * You get a **preflight**: every file with a `safe` / `warn` / **`BLOCK`** badge
   *before* anything downloads. Click a row to include or exclude it.
 * `Download now` — progress, peers, rate, ETA, plus a log.
@@ -97,11 +102,21 @@ To add a menu entry and desktop shortcut:
 |---|---|
 | ![in progress](docs/screenshots/downloading.png) | ![complete](docs/screenshots/complete.png) |
 
+A magnet link resolves through real peers, then gets the same preflight:
+
+![magnet preflight](docs/screenshots/magnet.png)
+
 ## Command line
 
 ```bash
 # inspect before downloading (no network traffic)
 torrentguard info ~/Downloads/fedora.torrent
+
+# magnet link: metadata is fetched and verified, then the same safe flow
+torrentguard download 'magnet:?xt=urn:btih:...&tr=http%3A%2F%2Ftracker...'
+
+# a magnet with no tracker in it: point it at any peer you trust
+torrentguard download 'magnet:?xt=urn:btih:...' --peer 1.2.3.4 51413
 
 # download; executables are skipped automatically
 torrentguard download ~/Downloads/fedora.torrent
@@ -163,6 +178,8 @@ torrentguard/
   signatures.py  extensions and magic numbers -> safe / caution / danger
   tracker.py     HTTP(S) announce (own client: IPv4-first, no proxy, no
                  redirects, size-capped) and UDP announce (BEP 15)
+  magnet.py      BEP 10 extension handshake + BEP 9 ut_metadata: fetches a
+                 magnet's info dict from peers and verifies it against the hash
   wire.py        peer wire codec with hard length/field validation
   storage.py     O_NOFOLLOW writes, 0600 files, piece->file span map, recheck
   engine.py      asyncio peer engine: scheduler, SHA-1 verify, strikes

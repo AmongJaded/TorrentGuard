@@ -78,10 +78,13 @@ class Msg:
         return len(self.payload)
 
 
-def build_handshake(info_hash: bytes, peer_id: bytes) -> bytes:
+def build_handshake(info_hash: bytes, peer_id: bytes,
+                    reserved: bytes = b"\x00" * 8) -> bytes:
     if len(info_hash) != 20 or len(peer_id) != 20:
         raise WireError("info hash and peer id must be 20 bytes")
-    return b"\x13" + PROTOCOL + b"\x00" * 8 + info_hash + peer_id
+    if len(reserved) != 8:
+        raise WireError("reserved field must be 8 bytes")
+    return b"\x13" + PROTOCOL + bytes(reserved) + info_hash + peer_id
 
 
 def parse_handshake(data: bytes) -> tuple[bytes, bytes]:

@@ -11,14 +11,17 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from torrentguard import metainfo          # noqa: E402
-from helpers import BasePeer               # noqa: E402
+from helpers import BasePeer, ExtPeer      # noqa: E402
 
 
 async def main(torrent_path: str, payload_path: str, delay: float = 0.0) -> None:
     meta = metainfo.read_torrent_file(torrent_path)
     with open(payload_path, "rb") as fh:
         payload = fh.read()
-    peer = BasePeer(meta, payload, block_delay=delay)
+    peer = (ExtPeer(meta, payload, open(torrent_path, "rb").read(),
+                    block_delay=delay)
+            if os.environ.get("TG_SEEDER_EXT") == "1"
+            else BasePeer(meta, payload, block_delay=delay))
     await peer.start()
     print(f"PORT {peer.port}", flush=True)
     await asyncio.Event().wait()

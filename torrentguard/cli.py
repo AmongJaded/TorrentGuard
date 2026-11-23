@@ -21,7 +21,7 @@ import sys
 import time
 from typing import Iterable
 
-from . import guard, metainfo, mktorrent, netshield, signatures
+from . import guard, magnet, metainfo, mktorrent, netshield, signatures
 from .engine import Engine, EngineConfig, EngineError, make_peer_id
 from .metainfo import MetaInfo, TorrentError
 from .signatures import Risk
@@ -54,14 +54,21 @@ def human_time(seconds: float | None) -> str:
     return f"{seconds // 3600}h {(seconds % 3600) // 60:02d}m"
 
 
-def load_source(source: str) -> MetaInfo:
+def load_source(source: str, *, magnet_timeout: float = 30.0,
+                peer_hints: list[tuple[str, int]] | None = None) -> MetaInfo:
     source = source.strip().strip("'\"")
     if metainfo.looks_like_magnet(source):
-        raise TorrentError(
-            "magnet links need DHT/extension metadata fetching, which this "
-            "build does not enable (it keeps the attack surface at zero).\n"
-            "Download the .torrent file from the site and open that instead — "
-            "every page that offers a magnet also offers the .torrent.")
+        info = metainfo.parse_magnet(source)
+        print(f"  magnet {info.info_hash_hex} — fetching metadata from peers …")
+        try:
+            meta = asyncio.run(magnet.metadata_from_magnet(
+                info, timeout=magnet_timeout, peer_hints=peer_hints,
+                log=lambda msg: print(f"    {msg}")))
+        except magnet.MagnetError as exc:
+            raise TorrentError(str(exc)) from None
+        print(f"  metadata verified: {meta.name}, {len(meta.files)} file(s), "
+              f"{human(meta.total_length)}")
+        return meta
     if not os.path.exists(source):
         raise TorrentError(f"no such file: {source}")
     ext = os.path.splitext(source)[1].lower()
@@ -155,7 +162,7 @@ class ProgressPrinter:
 # --------------------------------------------------------------------------
 
 def cmd_info(args: argparse.Namespace) -> int:
-    meta = load_source(args.source)
+    meta = load_source(args.source, magnet_timeout=args.magnet_timeout)
     selection = select_files(meta, safe=not args.all, only_ext=None,
                              all_files=args.all)
     print_preflight(meta, selection)
@@ -167,7 +174,15 @@ def cmd_info(args: argparse.Namespace) -> int:
 
 
 def cmd_download(args: argparse.Namespace) -> int:
-    meta = load_source(args.source)
+    hints: list[tuple[str, int]] = []
+    if args.peer:
+        try:
+            hints.append((args.peer[0], int(args.peer[1])))
+        except ValueError:
+            print("  --peer PORT must be a number", file=sys.stderr)
+            return 1
+    meta = load_source(args.source, magnet_timeout=args.magnet_timeout,
+                       peer_hints=hints)
     for extra in (args.tracker or []):
         if extra not in meta.trackers:
             meta.trackers.append(extra)
@@ -242,12 +257,8 @@ def cmd_download(args: argparse.Namespace) -> int:
     )
     store = Storage(meta, download_dir, selection=selection)
     engine = Engine(meta, cfg, store=store, vpn_check=vpn_guard)
-    if args.peer:
-        try:
-            engine.add_peer_hint(args.peer[0], int(args.peer[1]))
-        except ValueError:
-            print("  --peer PORT must be a number")
-            return 1
+    for host, port in hints:
+        engine.add_peer_hint(host, port)
     printer = ProgressPrinter(quiet=args.quiet)
     engine.on_progress = printer
 
@@ -399,6 +410,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_info.add_argument("source")
     p_info.add_argument("--all", action="store_true",
                         help="show as if executables were selected")
+    p_info.add_argument("--magnet-timeout", type=float, default=30.0,
+                        help="seconds to wait for magnet metadata (default 30)")
     p_info.set_defaults(func=cmd_info)
 
     p_dl = sub.add_parser("download", help="download a .torrent")
@@ -424,6 +437,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_dl.add_argument("--yes", action="store_true", help="do not ask questions")
     p_dl.add_argument("--dry-run", action="store_true",
                       help="show the plan and exit")
+    p_dl.add_argument("--magnet-timeout", type=float, default=30.0,
+                      help="seconds to wait for magnet metadata (default 30)")
     p_dl.add_argument("--stop-after", type=int, default=None,
                       metavar="BYTES", help="stop once this much is verified")
     p_dl.add_argument("--quiet", action="store_true")

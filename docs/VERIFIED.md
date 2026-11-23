@@ -210,11 +210,59 @@ The last screenshot shows the whole cycle: 8.1 MiB downloaded, progress bar
 100 %, log lines `download complete: 8.1 MiB verified, uploaded 0 bytes` and
 `scan: 4 checked, 0 dangerous, 0 quarantined`, and the report written.
 
-## 8. Still not supported
+## 8. Magnet links (BEP 10 + BEP 9), verified live
 
-* **Magnet links** are rejected with an explanation: they need DHT (BEP 5) and
-  metadata exchange (BEP 9), which this build deliberately leaves out. Every
-  magnet page also offers a `.torrent` file, which works.
+A magnet carries only an info hash. `magnet.py` connects to the magnet's
+trackers, finds peers, performs the BEP 10 extension handshake, asks for the
+`info` dict with `ut_metadata`, and **verifies the result against the magnet's
+info hash** before the preflight is shown.
+
+Live run against Fedora's swarm:
+
+```
+magnet a59398317beeeae3ab57039338a8811c86b892c7 — fetching metadata from peers …
+  tracker http://torrent.fedoraproject.org:6969/announce: 80 peer(s)
+  asking 12 peer(s) for the torrent metadata
+  metadata received and verified against the magnet info hash
+metadata resolved in 0.6s
+  name : Fedora-Workstation-Live-x86_64-45
+  size : 2.7 GiB in 2 file(s)   pieces: 11159 x 256.0 KiB
+```
+
+Then the normal guarded path (CLI, live):
+
+```
+downloaded 7.0 MiB  verified 5.8 MiB  wasted 16.0 KiB  bad pieces 0
+uploaded 0 bytes (always 0)   upload requests received 0 (all ignored)
+    4.1 MiB/s  peers 48/52  pieces 13/11159
+```
+
+and in the GUI (screenshot [magnet.png](screenshots/magnet.png)) the log reads
+`metadata received and verified against the magnet info hash` and the preflight
+table appears as usual.
+
+Two protocol bugs were found only by testing against real clients:
+
+1. **BEP 10 reserved bit position.** The extension bit is bit 20 counted from
+   the *end* of the 8-byte reserved field, i.e. `reserved[5] & 0x10` -- not
+   `reserved[2] & 0x10` as first implemented. With the wrong bit every real
+   peer looked like it had no extension support.
+2. **BEP 10 extended message id direction.** A peer sends extension messages
+   using the id *we* advertised in our handshake (1), while we must send ours
+   using the id *they* advertised (often 2). Comparing incoming messages
+   against the peer's id silently dropped every metadata reply: the fetch
+   waited until timeout while a manual probe succeeded.
+
+Both are covered by tests (`test_magnet.py`), including a corrupt-metadata
+peer, a rejecting peer, an oversized-metadata peer and a peer without BEP 10.
+
+## 9. Still not supported
+
+* **DHT (BEP 5)** is deliberately absent: it announces your IP to strangers and
+  adds a protocol to the attack surface. Consequence: a magnet whose URI has no
+  tracker needs `--peer` or the site's `.torrent` file.
+* **Private-tracker ratio**: this client never uploads, so ratio-based private
+  trackers will not accept it.
 * **Upload ban vs. private trackers**: a legitimate consequence of the design,
   documented in the README.
 * **Mesh VPNs**: the machine runs Tailscale (`tailscale0`, 100.126.91.10) for
@@ -223,7 +271,7 @@ The last screenshot shows the whole cycle: 8.1 MiB downloaded, progress bar
   VPN target. TorrentGuard changes no routes/firewall rules, so Tailscale is
   unaffected by running it.
 
-## 9. Incident during verification
+## 10. Incident during verification
 
 While cleaning up the headless test compositor, a pattern-match killed the
 desktop session's own `kwin_wayland`/`Xwayland` instead of only the test ones.

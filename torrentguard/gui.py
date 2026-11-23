@@ -64,7 +64,7 @@ class TorrentGuardGUI:
         src.pack(side="top", fill="x", pady=(12, 8))
         row = ttk.Frame(src, style="Panel.TFrame")
         row.pack(fill="x")
-        ttk.Label(row, text="Torrent file", style="Panel.TLabel").pack(side="left")
+        ttk.Label(row, text="Torrent / magnet", style="Panel.TLabel").pack(side="left")
         self.path_var = tk.StringVar()
         self.path_entry = tk.Entry(row, textvariable=self.path_var,
                                    font=("DejaVu Sans", 11), bg="#0f1115", fg=FG,

@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 
-from . import guard, metainfo, netshield, signatures
+from . import guard, magnet, metainfo, netshield, signatures
 from .engine import Engine, EngineConfig, EngineError, make_peer_id
 from .metainfo import MetaInfo, TorrentError
 from .signatures import Risk
@@ -28,6 +28,7 @@ DEFAULT_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "TorrentGuard")
 
 class Phase(str, Enum):
     IDLE = "idle"
+    METADATA = "metadata"
     PREFLIGHT = "preflight"
     DOWNLOADING = "downloading"
     SCANNING = "scanning"
@@ -50,6 +51,7 @@ class Settings:
     no_peers_timeout: float = 90.0
     peer_hints: list[tuple[str, int]] = field(default_factory=list)
     recheck: bool = False
+    magnet_timeout: float = 30.0
 
 
 @dataclass(slots=True)
@@ -128,7 +130,7 @@ class AppState:
 
     @property
     def busy(self) -> bool:
-        return self.phase in (Phase.DOWNLOADING, Phase.SCANNING)
+        return self.phase in (Phase.DOWNLOADING, Phase.SCANNING, Phase.METADATA)
 
     def refresh_audit(self, force: bool = True) -> None:
         """Re-read interfaces/listeners, but not on every UI repaint."""
@@ -167,13 +169,25 @@ class AppState:
         if not path:
             return False
         if metainfo.looks_like_magnet(path):
-            self.error = ("Magnet links need DHT metadata fetching, which is "
-                          "disabled to keep zero attack surface. Use the "
-                          ".torrent download button on the site instead.")
-            self.log(self.error)
-            self.phase = Phase.ERROR
+            try:
+                info = metainfo.parse_magnet(path)
+            except TorrentError as exc:
+                self.error = str(exc)
+                self.log(f"bad magnet link: {exc}")
+                self.phase = Phase.ERROR
+                self._changed()
+                return False
+            self.meta = None
+            self.rows = []
+            self.selection = []
+            self.error = ""
+            self.phase = Phase.METADATA
+            self.source = path
+            self.log(f"magnet {info.info_hash_hex}: fetching metadata from peers")
+            threading.Thread(target=self._resolve_magnet, args=(info,),
+                             name="tg-magnet", daemon=True).start()
             self._changed()
-            return False
+            return True
         try:
             meta = metainfo.read_torrent_file(path)
         except (TorrentError, OSError) as exc:
@@ -197,6 +211,33 @@ class AppState:
                      f"by safe mode and will not be downloaded")
         self._changed()
         return True
+
+    def _resolve_magnet(self, info) -> None:
+        try:
+            meta = asyncio.run(magnet.metadata_from_magnet(
+                info, timeout=self.settings.magnet_timeout,
+                peer_hints=self.settings.peer_hints or None,
+                log=lambda msg: self.log(msg)))
+        except magnet.MagnetError as exc:
+            self.error = str(exc)
+            self.log(f"magnet failed: {exc}")
+            self.phase = Phase.ERROR
+            self._changed()
+            return
+        except Exception as exc:                      # noqa: BLE001
+            self.error = f"{type(exc).__name__}: {exc}"
+            self.log(f"magnet failed: {self.error}")
+            self.phase = Phase.ERROR
+            self._changed()
+            return
+        self.meta = meta
+        self.phase = Phase.PREFLIGHT
+        self._apply_selection()
+        counts = meta.risk_summary()["counts"]
+        self.log(f"metadata verified: {meta.name}, {len(meta.files)} file(s), "
+                 f"{human(meta.total_length)} — safe={counts['safe']} "
+                 f"caution={counts['caution']} danger={counts['danger']}")
+        self._changed()
 
     def _apply_selection(self) -> None:
         assert self.meta is not None
@@ -267,6 +308,8 @@ class AppState:
 
     def can_start(self) -> tuple[bool, str]:
         if not self.meta:
+            if self.phase == Phase.METADATA:
+                return False, "resolving magnet metadata…"
             return False, "open a .torrent first"
         if self.busy:
             return False, "already running"
@@ -449,6 +492,8 @@ class AppState:
 
     def progress_text(self) -> str:
         snap = self.snapshot
+        if self.phase == Phase.METADATA:
+            return "resolving magnet metadata from peers…"
         if not snap:
             if self.meta:
                 return (f"ready: {self.selected_files()}/{len(self.meta.files)} files, "
@@ -467,6 +512,8 @@ class AppState:
     def summary_text(self) -> str:
         meta = self.meta
         if meta is None:
+            if self.phase == Phase.METADATA:
+                return "magnet link received — asking peers for the file list …"
             return "Download-only torrent client with a malware firewall."
         counts = meta.risk_summary()["counts"]
         return (f"{meta.name}\n"
