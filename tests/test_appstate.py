@@ -191,6 +191,39 @@ class TestMagnetInApp(unittest.IsolatedAsyncioTestCase):
         self.assertIn("no peers", state.error)
 
 
+class TestSharingSupport(unittest.TestCase):
+    def test_resolved_meta_can_be_written_for_sharing(self):
+        from torrentguard import jobs
+        tmp = tempfile.mkdtemp(prefix="tg-share-prep-")
+        state = AppState(Settings(download_dir=tmp))
+        meta, raw = build([(["f.bin"], b"x" * 5000),
+                           (["sub", "b.txt"], b"y" * 900)])
+        # pretend this came from a magnet: no source file, only metadata
+        state.meta = meta
+        state.source = "magnet:?xt=urn:btih:" + meta.info_hash_hex
+        path = state._torrent_file_for_sharing()
+        self.assertTrue(os.path.isfile(path))
+        reparsed = metainfo.read_torrent_file(path)
+        self.assertEqual(reparsed.info_hash, meta.info_hash)
+        self.assertEqual(reparsed.total_length, meta.total_length)
+        # sharing then spawns a detached job record
+        job_id = state.start_sharing(path, tmp, limit_kbps=64)
+        self.assertTrue(job_id)
+        jobs.stop(job_id)
+
+    def test_background_download_spawns_a_job(self):
+        tmp = tempfile.mkdtemp(prefix="tg-bg-")
+        state = AppState(Settings(download_dir=tmp))
+        source = os.path.join(tmp, "x.torrent")
+        with open(source, "wb") as fh:
+            fh.write(b"d4:infode")          # invalid, but the job starts detached
+        state.source = source
+        job_id = state.start_background()
+        self.assertTrue(job_id)
+        from torrentguard import jobs
+        jobs.stop(job_id)
+
+
 class TestEndToEnd(unittest.IsolatedAsyncioTestCase):
     """Preflight -> download -> scan -> quarantine, through AppState."""
 

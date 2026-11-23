@@ -32,6 +32,7 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 
 from . import metainfo, storage, tracker, wire
+from .ratelimit import TokenBucket
 from .metainfo import MetaInfo
 from .storage import Storage
 
@@ -74,6 +75,7 @@ class EngineConfig:
     endgame_after: int = 4               # steal stale jobs when this few remain
     max_total_retries: int = 4
     choke_reap_seconds: float = 120.0   # drop a peer that only ever chokes us
+    max_download_bps: int = 0           # 0 = unlimited
 
     def __post_init__(self) -> None:
         if self.upload_enabled:
@@ -129,6 +131,7 @@ class Engine:
         self.store = store or Storage(meta, cfg.download_dir)
         self.vpn_check = vpn_check
         self.peer_id = cfg.peer_id
+        self.limiter = TokenBucket(cfg.max_download_bps)
         self.have: set[int] = set()
         self.jobs: dict[int, PieceJob] = {}
         self.availability: list[int] = [0] * meta.piece_count
@@ -815,6 +818,8 @@ class PeerConn:
         if index >= self.engine.meta.piece_count or begin + len(data) > \
                 self.engine.meta.piece_size(index):
             raise wire.WireError("block out of range")
+        if self.engine.limiter.enabled:
+            await self.engine.limiter.consume(len(data))
         self.downloaded += len(data)
         self.engine.on_block(self, index, begin, data)
 

@@ -1,6 +1,7 @@
 # TorrentGuard
 
-A torrent client that **only downloads**, never uploads a single byte, opens
+A torrent client that **only downloads** by default, never uploads a single byte
+unless you explicitly share one specific torrent, opens
 **no network port**, verifies every block cryptographically, and inspects what
 it downloaded before you can run anything.
 
@@ -53,9 +54,13 @@ codebase is ~4,000 lines you can read.
   therefore never offers them as a VPN target and never auto-selects them — and
   it does not touch routes, firewall rules or DNS, so your Tailscale setup keeps
   working exactly as before while you download.
-* **No upload means no ratio.** This client cannot be used on private trackers
-  that require seeding; you will be kicked for zero upload. It is built for
-  public torrents and for people who do not want to seed.
+* **No upload by default.** The download engine still never uploads. Uploading
+  requires you to opt in **per torrent** (the "Share after download" switch or
+  `torrentguard seed`), and that runs a separate, sandboxed seeder that only
+  serves that torrent's hash-verified pieces. Because it never listens for
+  incoming connections, sharing reach is narrower than a classic seeder: it
+  serves the peers it finds, but peers cannot connect to it. Private trackers
+  that require a listening port will still not be satisfied.
 * **Magnets work; DHT does not (on purpose).** A magnet is resolved with the
   BEP 10 extension protocol + BEP 9 `ut_metadata`, and the fetched `info` dict
   is checked against the magnet's info hash before anything is shown or
@@ -98,6 +103,11 @@ To add a menu entry and desktop shortcut:
   `.torrentguard-state/` and reused next time (`--recheck` re-hashes the files
   instead of trusting that record).
 
+Settings live in their own window with three tabs — speed limits, sharing, and
+background jobs:
+
+![settings window](docs/screenshots/settings.png)
+
 | Downloading | Finished (scan result included) |
 |---|---|
 | ![in progress](docs/screenshots/downloading.png) | ![complete](docs/screenshots/complete.png) |
@@ -105,6 +115,49 @@ To add a menu entry and desktop shortcut:
 A magnet link resolves through real peers, then gets the same preflight:
 
 ![magnet preflight](docs/screenshots/magnet.png)
+
+## Sharing a torrent (optional, per torrent)
+
+Uploading is off by default and is **never a global switch**. After a download
+finishes you can share that one torrent:
+
+* in the app: tick **"Share this torrent after it finishes (upload — sandboxed,
+  this torrent only)"**, or use **Settings… → Sharing** to point at a finished
+  `.torrent` and its folder;
+* in the CLI: `torrentguard seed my.torrent --share ~/Downloads/TorrentGuard/my-torrent --limit 500`
+
+What the seeder does and does not do:
+
+| | |
+|---|---|
+| Serves | only pieces whose SHA-1 matches the torrent, re-checked from disk |
+| Opens | **no listening port** — it dials peers itself (peers cannot connect in) |
+| Uploads | only the torrent you named; nothing else is readable by it |
+| Isolation | runs under `bubblewrap` with **only the share folder visible, read-only**, plus the app code and network; `$HOME`, other projects and keys are invisible (`--isolated`) |
+| Limit | `--limit KiB/s`, and one slot per peer with 8 peers by default |
+| Stop | Settings → Background → Stop, or `torrentguard jobs stop <id>` |
+
+The sandbox is process isolation for the same user, not a virtual machine: it
+stops the seeder from reading anything outside the shared folder, but it is not
+a defence against kernel-level attacks. Files shared are the files you point it
+at.
+
+## Speed limits and background running
+
+```bash
+# download limit (KiB/s) — 0 means unlimited
+torrentguard download big.torrent --max-download 500
+
+# run without a window; keep downloading after the app closes
+torrentguard download big.torrent --detach
+torrentguard jobs                 # list background downloads and shares
+torrentguard jobs stop <id>       # stop one
+```
+
+In the app: **Settings… → Speed limits** sets the download and upload caps, and
+**Start in background** detaches the current download. Background jobs write
+logs under `~/.local/state/torrentguard/logs/` and a JSON record each, so they
+survive closing the window.
 
 ## Command line
 
@@ -183,6 +236,10 @@ torrentguard/
   wire.py        peer wire codec with hard length/field validation
   storage.py     O_NOFOLLOW writes, 0600 files, piece->file span map, recheck
   engine.py      asyncio peer engine: scheduler, SHA-1 verify, strikes
+  seeder.py      upload-only seeder: outbound-only, verified pieces, rate limit
+  sandbox.py     bubblewrap isolation for the seeder (share folder only)
+  jobs.py        detached background downloads/shares and their JSON registry
+  ratelimit.py   token-bucket download/upload pacing
   guard.py       post-download inspection, quarantine, reports, ClamAV bridge
   netshield.py   interface/VPN detection, no-listener proof, audit
   mktorrent.py   writes .torrent files (used by tests and `torrentguard create`)

@@ -42,6 +42,8 @@ class TorrentGuardGUI:
     def _build(self) -> None:
         self.root.title("TorrentGuard — download-only torrent client")
         self.root.configure(bg=BG)
+        self.max_dl_var = tk.StringVar(value="0")
+        self.max_ul_var = tk.StringVar(value="0")
         self.root.geometry("1180x760")
         self.root.minsize(900, 600)
         self._apply_styles()
@@ -106,6 +108,10 @@ class TorrentGuardGUI:
             side="left", padx=(10, 0))
         ttk.Button(btnrow, text="Open folder", command=self._open_folder).pack(
             side="left", padx=(10, 0))
+        ttk.Button(btnrow, text="Start in background",
+                   command=self._start_background).pack(side="left", padx=(10, 0))
+        ttk.Button(btnrow, text="Settings…", command=self._open_settings).pack(
+            side="left", padx=(10, 0))
         self.progress_label = ttk.Label(btnrow, text="", style="Muted.TLabel")
         self.progress_label.pack(side="right")
         progrow = ttk.Frame(act)
@@ -154,6 +160,15 @@ class TorrentGuardGUI:
                         command=self._apply_switches).pack(side="left", padx=(12, 0))
         self.audit_label = ttk.Label(line3, text="", style="PanelMuted.TLabel")
         self.audit_label.pack(side="left", padx=16)
+
+        line4 = ttk.Frame(opts, style="Panel.TFrame")
+        line4.pack(fill="x", pady=(8, 0))
+        self.share_after_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(line4,
+                        text="Share this torrent after it finishes "
+                             "(upload — sandboxed, this torrent only)",
+                        variable=self.share_after_var, style="Panel.TCheckbutton",
+                        command=self._apply_switches).pack(side="left")
 
         # 4. expanding middle: the file table ------------------------------
         files = ttk.Frame(outer, style="Panel.TFrame", padding=(12, 8))
@@ -235,6 +250,13 @@ class TorrentGuardGUI:
         style.configure("Treeview.Heading", background="#262a33", foreground=FG,
                         font=("DejaVu Sans", 10, "bold"))
         style.map("Treeview", background=[("selected", "#2b3a55")])
+        style.configure("TNotebook", background=BG, bordercolor="#2a2e38",
+                        tabmargins=(2, 4, 2, 0))
+        style.configure("TNotebook.Tab", background=PANEL, foreground=MUTED,
+                        padding=(16, 7), font=("DejaVu Sans", 10, "bold"))
+        style.map("TNotebook.Tab",
+                  background=[("selected", "#2b3a55")],
+                  foreground=[("selected", FG)])
         style.configure("TProgressbar", background=OK, troughcolor="#0f1115",
                         bordercolor=PANEL, lightcolor=OK, darkcolor=OK,
                         borderwidth=0)
@@ -384,6 +406,15 @@ class TorrentGuardGUI:
         st.settings.scan_after = self.scan_var.get()
         st.settings.quarantine_caution = self.caution_var.get()
         st.settings.require_vpn = self.require_vpn_var.get()
+        try:
+            st.settings.max_download_kbps = max(0.0, float(self.max_dl_var.get() or 0))
+        except ValueError:
+            st.settings.max_download_kbps = 0.0
+        try:
+            st.settings.max_upload_kbps = max(0.0, float(self.max_ul_var.get() or 0))
+        except ValueError:
+            st.settings.max_upload_kbps = 0.0
+        st.settings.share_after = self.share_after_var.get()
         label = self.vpn_var.get()
         st.settings.vpn_iface = None if label.startswith("none") else label.split("  ")[0]
         if st.meta and not st.busy:
@@ -418,6 +449,196 @@ class TorrentGuardGUI:
 
     def _open_folder(self) -> None:
         self.state.open_folder()
+
+    def _start_background(self) -> None:
+        self._apply_switches()
+        job = self.state.start_background()
+        if job:
+            self.progress_label.configure(text=f"background job {job}")
+        self._dirty = True
+
+    def _open_settings(self) -> None:
+        self._apply_switches()
+        SettingsWindow(self.root, self.state, self)
+
+
+class SettingsWindow(tk.Toplevel):
+    """Limits, sharing and background jobs in one place."""
+
+    def __init__(self, parent: tk.Misc, state: AppState, app: "TorrentGuardGUI") -> None:
+        super().__init__(parent)
+        self.title("TorrentGuard — settings")
+        self.configure(bg=BG)
+        self.geometry("820x560")
+        self.state = state
+        self.app = app
+        nb = ttk.Notebook(self)
+        self.nb = nb
+        nb.pack(fill="both", expand=True, padx=12, pady=12)
+        self._build_limits(nb)
+        self._build_sharing(nb)
+        self._build_jobs(nb)
+        self._refresh_jobs()
+
+    # -- limits ----------------------------------------------------------
+    def _build_limits(self, nb: ttk.Notebook) -> None:
+        tab = ttk.Frame(nb, style="Panel.TFrame", padding=16)
+        nb.add(tab, text="Speed limits")
+        ttk.Label(tab, text="Download limit", style="Panel.TLabel").grid(
+            row=0, column=0, sticky="w", pady=6)
+        ttk.Entry(tab, textvariable=self.app.max_dl_var, width=12).grid(
+            row=0, column=1, sticky="w", padx=8)
+        ttk.Label(tab, text="KiB/s (0 = unlimited)", style="PanelMuted.TLabel").grid(
+            row=0, column=2, sticky="w")
+        ttk.Label(tab, text="Upload limit", style="Panel.TLabel").grid(
+            row=1, column=0, sticky="w", pady=6)
+        ttk.Entry(tab, textvariable=self.app.max_ul_var, width=12).grid(
+            row=1, column=1, sticky="w", padx=8)
+        ttk.Label(tab, text="KiB/s, used when sharing a torrent",
+                  style="PanelMuted.TLabel").grid(row=1, column=2, sticky="w")
+        ttk.Button(tab, text="Save", command=self._save_limits).grid(
+            row=2, column=0, sticky="w", pady=(16, 0))
+        ttk.Label(tab, text="Limits apply immediately to the next start and "
+                            "to sharing started from here.",
+                  style="PanelMuted.TLabel").grid(
+            row=3, column=0, columnspan=3, sticky="w", pady=(12, 0))
+
+    def _save_limits(self) -> None:
+        self.app._apply_switches()
+        self.state.log(f"limits set: download "
+                       f"{self.state.settings.max_download_kbps:g} KiB/s, "
+                       f"upload {self.state.settings.max_upload_kbps:g} KiB/s")
+
+    # -- sharing ---------------------------------------------------------
+    def _build_sharing(self, nb: ttk.Notebook) -> None:
+        tab = ttk.Frame(nb, style="Panel.TFrame", padding=16)
+        nb.add(tab, text="Sharing (upload)")
+        ttk.Label(tab, text="Share a finished torrent — upload only",
+                  style="Panel.TLabel",
+                  font=("DejaVu Sans", 12, "bold")).grid(
+            row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(tab,
+                  text="Runs in a bubblewrap sandbox that can only see the "
+                       "folder below (read-only), the app code and the network. "
+                       "Nothing else in your home directory is visible to it. "
+                       "It never opens a port: it dials peers itself. "
+                       "Upload is enabled for this one torrent only.",
+                  style="PanelMuted.TLabel", justify="left",
+                  wraplength=700).grid(
+            row=1, column=0, columnspan=3, sticky="w", pady=(8, 14))
+        self.share_torrent_var = tk.StringVar()
+        ttk.Label(tab, text="Torrent file", style="Panel.TLabel").grid(
+            row=2, column=0, sticky="w")
+        ttk.Entry(tab, textvariable=self.share_torrent_var, width=52).grid(
+            row=2, column=1, sticky="we", padx=8)
+        ttk.Button(tab, text="Choose…", command=self._choose_torrent).grid(
+            row=2, column=2, sticky="e")
+        self.share_dir_var = tk.StringVar()
+        ttk.Label(tab, text="Finished folder", style="Panel.TLabel").grid(
+            row=3, column=0, sticky="w", pady=6)
+        ttk.Entry(tab, textvariable=self.share_dir_var, width=52).grid(
+            row=3, column=1, sticky="we", padx=8)
+        ttk.Button(tab, text="Choose…", command=self._choose_share_dir).grid(
+            row=3, column=2, sticky="e")
+        ttk.Button(tab, text="Start sharing (sandboxed)",
+                   command=self._start_sharing).grid(
+            row=4, column=0, columnspan=2, sticky="w", pady=(16, 0))
+        self.share_status = ttk.Label(tab, text="", style="PanelMuted.TLabel")
+        self.share_status.grid(row=5, column=0, columnspan=3, sticky="w",
+                               pady=(10, 0))
+        tab.columnconfigure(1, weight=1)
+
+    def _choose_torrent(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Choose the torrent to share",
+            filetypes=[("Torrent files", "*.torrent")])
+        if path:
+            self.share_torrent_var.set(path)
+
+    def _choose_share_dir(self) -> None:
+        path = filedialog.askdirectory(
+            title="Folder with the finished files",
+            initialdir=self.state.settings.download_dir)
+        if path:
+            self.share_dir_var.set(path)
+
+    def _start_sharing(self) -> None:
+        torrent = self.share_torrent_var.get().strip()
+        folder = self.share_dir_var.get().strip()
+        if not torrent or not os.path.isfile(torrent):
+            self.share_status.configure(text="pick a .torrent file first")
+            return
+        if not folder or not os.path.isdir(folder):
+            self.share_status.configure(text="pick the finished folder")
+            return
+        self.app._apply_switches()
+        job = self.state.start_sharing(torrent, folder,
+                                       self.state.settings.max_upload_kbps)
+        self.share_status.configure(
+            text=f"sharing as job {job}" if job else "could not start sharing")
+        self._refresh_jobs()
+
+    # -- background jobs -------------------------------------------------
+    def _build_jobs(self, nb: ttk.Notebook) -> None:
+        tab = ttk.Frame(nb, style="Panel.TFrame", padding=16)
+        nb.add(tab, text="Background")
+        top = ttk.Frame(tab, style="Panel.TFrame")
+        top.pack(fill="x")
+        ttk.Label(top, text="Background downloads and shares",
+                  style="Panel.TLabel",
+                  font=("DejaVu Sans", 12, "bold")).pack(side="left")
+        ttk.Button(top, text="Stop selected", command=self._stop_selected).pack(
+            side="right")
+        ttk.Button(top, text="Refresh", command=self._refresh_jobs).pack(
+            side="right", padx=6)
+        wrap = ttk.Frame(tab, style="Panel.TFrame")
+        wrap.pack(fill="both", expand=True, pady=(10, 0))
+        self.jobs_tree = ttk.Treeview(
+            wrap, columns=("id", "kind", "status", "peers", "up", "label"),
+            show="headings", height=12)
+        for col, text, width in (("id", "Job", 90), ("kind", "Kind", 80),
+                                 ("status", "Status", 90), ("peers", "Peers", 60),
+                                 ("up", "Uploaded", 100), ("label", "What", 320)):
+            self.jobs_tree.heading(col, text=text)
+            self.jobs_tree.column(col, width=width, anchor="w")
+        scroll = ttk.Scrollbar(wrap, orient="vertical",
+                               command=self.jobs_tree.yview)
+        self.jobs_tree.configure(yscrollcommand=scroll.set)
+        self.jobs_tree.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        self.jobs_note = ttk.Label(
+            tab, text="Background jobs keep running when the main window closes. "
+                      "Logs are under ~/.local/state/torrentguard/logs.",
+            style="PanelMuted.TLabel")
+        self.jobs_note.pack(anchor="w", pady=(8, 0))
+
+    def _refresh_jobs(self) -> None:
+        try:
+            entries = self.state.background_jobs()
+        except Exception:
+            entries = []
+        if not hasattr(self, "jobs_tree"):
+            return
+        self.jobs_tree.delete(*self.jobs_tree.get_children())
+        for job in entries:
+            uploaded = job.get("uploaded", 0)
+            self.jobs_tree.insert(
+                "", "end", iid=job["id"],
+                values=(job["id"], job.get("kind", "?"), job.get("status", "?"),
+                        job.get("peers", "-"),
+                        f"{uploaded / 1048576:.1f} MiB" if uploaded else "-",
+                        job.get("label", "")))
+        try:
+            self.after(2500, self._refresh_jobs)
+        except tk.TclError:
+            pass
+
+    def _stop_selected(self) -> None:
+        selection = self.jobs_tree.selection()
+        if not selection:
+            return
+        self.state.stop_job(selection[0])
+        self._refresh_jobs()
 
 
 def run(argv: list[str] | None = None) -> int:

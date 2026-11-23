@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 import shutil
 import subprocess
 import threading
@@ -17,7 +18,7 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 
-from . import guard, magnet, metainfo, netshield, signatures
+from . import guard, jobs, magnet, metainfo, netshield, signatures
 from .engine import Engine, EngineConfig, EngineError, make_peer_id
 from .metainfo import MetaInfo, TorrentError
 from .signatures import Risk
@@ -52,6 +53,9 @@ class Settings:
     peer_hints: list[tuple[str, int]] = field(default_factory=list)
     recheck: bool = False
     magnet_timeout: float = 30.0
+    max_download_kbps: float = 0.0
+    max_upload_kbps: float = 0.0
+    share_after: bool = False
 
 
 @dataclass(slots=True)
@@ -398,6 +402,7 @@ class AppState:
             read_timeout=settings.read_timeout,
             no_peers_timeout=settings.no_peers_timeout,
             recheck=settings.recheck,
+            max_download_bps=int(settings.max_download_kbps * 1024),
         )
         engine = Engine(self.meta, cfg, store=store, vpn_check=vpn_guard)
         hints = list(settings.peer_hints or []) + list(self._magnet_peers)
@@ -438,6 +443,8 @@ class AppState:
                  f"{len(report.dangerous)} dangerous, "
                  f"{len(report.quarantined)} quarantined")
         self.phase = Phase.DONE
+        if self.settings.share_after:
+            self.share_current()
         self._changed()
 
     def _on_progress(self, snap: dict) -> None:
@@ -467,6 +474,89 @@ class AppState:
             except RuntimeError:
                 pass
         self.log("cancel requested")
+
+    # -- sharing / background -------------------------------------------
+    def _torrent_file_for_sharing(self) -> str:
+        source = self.source
+        if source.lower().endswith(".torrent") and os.path.isfile(source):
+            return os.path.abspath(source)
+        if self.meta is None:
+            raise RuntimeError("no torrent loaded")
+        out_dir = os.path.join(jobs.state_dir(), "torrents")
+        os.makedirs(out_dir, exist_ok=True)
+        path = os.path.join(out_dir, self.meta.info_hash_hex + ".torrent")
+        if not os.path.exists(path):
+            with open(path, "wb") as fh:
+                fh.write(metainfo.to_torrent_bytes(self.meta))
+            os.chmod(path, 0o600)
+        return path
+
+    def share_current(self) -> str:
+        """Share the torrent just downloaded (upload only, sandboxed)."""
+        if self.meta is None:
+            return ""
+        try:
+            torrent = self._torrent_file_for_sharing()
+        except Exception as exc:                       # noqa: BLE001
+            self.log(f"cannot prepare sharing: {exc}")
+            return ""
+        return self.start_sharing(torrent, self.settings.download_dir,
+                                  self.settings.max_upload_kbps)
+
+    def start_sharing(self, torrent_path: str, share_dir: str,
+                      limit_kbps: float = 0) -> str:
+        share_dir = os.path.abspath(share_dir)
+        label = os.path.basename(share_dir.rstrip("/")) or "share"
+        job_id = jobs.new_id("seed", label)
+        status = os.path.join(jobs.state_dir(), "jobs", f"seed-{job_id}.json")
+        argv = [sys.executable, "-m", "torrentguard", "seed",
+                os.path.abspath(torrent_path), "--share", share_dir,
+                "--limit", str(float(limit_kbps or 0)), "--isolated",
+                "--status-file", status, "--quiet"]
+        job = jobs.spawn(argv, kind="seed", label=label, status_path=status,
+                         job_id=job_id)
+        self.log(f"sharing {share_dir} in the background (job {job['id']}, "
+                 f"sandboxed, {('%g KiB/s' % limit_kbps) if limit_kbps else 'no'} "
+                 f"upload limit)")
+        self._changed()
+        return job["id"]
+
+    def start_background(self) -> str:
+        """Start the current download as a detached background job."""
+        if not self.source:
+            self.log("nothing to download yet")
+            return ""
+        params = [sys.executable, "-m", "torrentguard", "download", self.source,
+                  "-d", self.settings.download_dir, "--yes", "--quiet"]
+        if self.settings.max_download_kbps:
+            params += ["--max-download", str(self.settings.max_download_kbps)]
+        if not self.settings.safe_mode:
+            params.append("--all")
+        if self.settings.only_ext:
+            params += ["--only-ext", self.settings.only_ext]
+        if not self.settings.scan_after:
+            params.append("--no-scan")
+        if self.settings.quarantine_caution:
+            params.append("--quarantine-caution")
+        if self.settings.vpn_iface:
+            params += ["--vpn", self.settings.vpn_iface]
+        if self.settings.require_vpn:
+            params.append("--require-vpn")
+        job = jobs.spawn(params, kind="download",
+                         label=os.path.basename(self.source.rstrip("/"))[:60])
+        self.log(f"download started in the background (job {job['id']}); "
+                 f"it keeps running when this window closes")
+        self._changed()
+        return job["id"]
+
+    def background_jobs(self) -> list[dict]:
+        return jobs.list_jobs()
+
+    def stop_job(self, job_id: str) -> bool:
+        ok = jobs.stop(job_id)
+        self.log(f"job {job_id} {'stopped' if ok else 'not found'}")
+        self._changed()
+        return ok
 
     def scan_existing(self) -> None:
         """Scan the download directory without a torrent (folder mode)."""

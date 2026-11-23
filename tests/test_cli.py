@@ -141,6 +141,30 @@ class TestCli(unittest.TestCase):
                 seed.kill()
             seed.stdout.close()
 
+    def test_seed_detach_and_jobs_listing(self):
+        payload = os.urandom(20_000)
+        raw = mktorrent.build_torrent("seedjob", [(["f.bin"], payload)],
+                                      piece_length=16384)
+        torrent = os.path.join(self.tmp, "seedjob.torrent")
+        with open(torrent, "wb") as fh:
+            fh.write(raw)
+        share = os.path.join(self.tmp, "seedshare")
+        os.makedirs(share, exist_ok=True)
+        with open(os.path.join(share, "seedjob"), "wb") as fh:
+            fh.write(payload)          # single-file torrent name == file name
+        started = run_cli("seed", torrent, "--share", share, "--detach",
+                          "--duration", "6", "--quiet")
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        self.assertIn("job", started.stdout)
+        listing = run_cli("jobs")
+        self.assertEqual(listing.returncode, 0)
+        seed_lines = [line for line in listing.stdout.splitlines()
+                      if " seed " in line]
+        self.assertTrue(seed_lines, listing.stdout)
+        job_id = seed_lines[0].split()[0]
+        stopped = run_cli("jobs", "stop", job_id)
+        self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
+
     def test_doctor(self):
         result = run_cli("doctor")
         self.assertEqual(result.returncode, 0, result.stderr)

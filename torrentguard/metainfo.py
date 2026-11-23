@@ -41,6 +41,7 @@ __all__ = [
     "safe_name",
     "parse_magnet",
     "looks_like_magnet",
+    "to_torrent_bytes",
 ]
 
 MIN_PIECE_LENGTH = 16 * 1024
@@ -505,6 +506,34 @@ def parse_magnet(uri: str) -> MagnetInfo:
         if _SCHEME_RE.match(tr) and len(tr) <= MAX_TRACKER_URL and tr not in trackers:
             trackers.append(tr)
     return MagnetInfo(info_hash=info_hash, name=name, trackers=trackers)
+
+
+def to_torrent_bytes(meta: MetaInfo) -> bytes:
+    """Rebuild a `.torrent` file from a resolved MetaInfo.
+
+    Needed to share a torrent that came from a magnet link: the seeder (and
+    any other BitTorrent client) needs a real .torrent file on disk.
+    """
+    info: dict[bytes, object] = {
+        b"name": meta.name.encode("utf-8"),
+        b"piece length": meta.piece_length,
+        b"pieces": b"".join(meta.pieces),
+    }
+    if meta.is_single_file:
+        info[b"length"] = meta.files[0].length
+    else:
+        info[b"files"] = [
+            {b"length": f.length,
+             b"path": [part.encode("utf-8") for part in f.path[1:]]}
+            for f in meta.files
+        ]
+    if meta.private:
+        info[b"private"] = 1
+    doc: dict[bytes, object] = {b"info": info}
+    if meta.trackers:
+        doc[b"announce"] = meta.trackers[0].encode("utf-8")
+        doc[b"announce-list"] = [[t.encode("utf-8")] for t in meta.trackers]
+    return bencode.encode(doc)
 
 
 def verify_self(meta: MetaInfo) -> list[str]:

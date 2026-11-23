@@ -44,9 +44,11 @@ class PieceSpan:
 
 class Storage:
     def __init__(self, meta: MetaInfo, download_dir: str, *,
-                 selection: list[bool] | None = None) -> None:
+                 selection: list[bool] | None = None,
+                 read_only: bool = False) -> None:
         self.meta = meta
         self.download_dir = os.path.abspath(download_dir)
+        self.read_only = read_only
         self.selection = list(selection) if selection is not None else [
             f.selected for f in meta.files]
         if len(self.selection) != len(meta.files):
@@ -110,6 +112,14 @@ class Storage:
 
     def prepare(self) -> None:
         """Create directories and preallocate every selected file."""
+        if self.read_only:
+            for index, entry in enumerate(self.meta.files):
+                if not self.selection[index]:
+                    continue
+                path = self.path_for(entry)
+                if not os.path.isfile(path):
+                    raise StorageError(f"missing shared file: {path}")
+            return
         os.makedirs(self.download_dir, exist_ok=True, mode=0o700)
         for idx, entry in enumerate(self.meta.files):
             if not self.selection[idx]:
@@ -131,6 +141,15 @@ class Storage:
     def _open_file(self, idx: int, path: str, length: int) -> int:
         if idx in self._fds:
             return self._fds[idx]
+        if self.read_only:
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            flags |= getattr(os, "O_CLOEXEC", 0)
+            try:
+                fd = os.open(path, flags)
+            except OSError as exc:
+                raise StorageError(f"cannot open {path}: {exc}") from None
+            self._fds[idx] = fd
+            return fd
         flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
         flags |= getattr(os, "O_CLOEXEC", 0)
         try:
@@ -149,6 +168,8 @@ class Storage:
 
     def write_piece(self, index: int, data: bytes) -> int:
         """Write a *verified* piece. Returns bytes actually written."""
+        if self.read_only:
+            raise StorageError("storage is read-only")
         if len(data) != self.meta.piece_size(index):
             raise StorageError("piece size mismatch on write")
         written = 0

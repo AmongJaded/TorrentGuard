@@ -327,7 +327,71 @@ are passed to the engine as hints. Verified: after the change the engine had
   VPN target. TorrentGuard changes no routes/firewall rules, so Tailscale is
   unaffected by running it.
 
-## 10. Incident during verification
+## 10. Upload, background and limits (optional features)
+
+Added after the download-only core was complete. The default download engine
+still never uploads; sharing is a separate process you opt into **per torrent**.
+
+### Sandboxed seeder, verified end to end
+
+A test peer requested every piece through the real CLI path
+(`torrentguard seed <torrent> --share <dir> --isolated`):
+
+```
+pieces received: 4  ok: True  data matches: True
+sandbox: only the share folder is visible (read-only); network shared
+```
+
+The seeder is upload-only and deliberately **never listens**: it dials peers and
+serves them on those outbound connections, so the app still opens no port.
+Pieces are re-hashed from disk at startup and re-checked from a small cache
+before every block; a piece that no longer matches is dropped from the bitfield
+instead of being served (`test_corrupted_piece_is_dropped`).
+
+### What the sandbox actually hides
+
+`test_sandbox.py` runs commands inside the real bubblewrap invocation:
+
+| Check | Result |
+|---|---|
+| `ls /home` | empty — the user's home is a private tmpfs |
+| read a canary file in `$HOME` | `No such file or directory` |
+| list the share folder | visible at `/share` (read-only) |
+| `import torrentguard` from `/opt/torrentguard` | works |
+| write into the app state dir (the only rw bind) | works |
+| upload rate limit 64 KiB/s | 128 KiB took > 0.8 s |
+
+### Background jobs
+
+```
+$ torrentguard seed demo.torrent --share ./share --detach --duration 20
+  sharing in the background: job 5f4665a274
+$ torrentguard jobs
+  id         kind     status   peers        up  label
+  5f4665a274 seed     running  0             0  share
+$ torrentguard jobs stop 5f4665a274
+  stopped: 5f4665a274
+```
+
+Downloads accept `--detach` the same way; both write a JSON record and a log
+under `~/.local/state/torrentguard/` so they survive closing the window.
+
+### Speed limits
+
+`--max-download KiB/s` paces block delivery through a token bucket
+(`ratelimit.py`), and `--limit KiB/s` paces the seeder. Measured: the limiter
+unit test shows a 128 KiB transfer at 64 KiB/s taking about a second, while the
+unlimited case returns immediately.
+
+### UI
+
+The settings window (speed limits, sharing, background jobs) and the new main
+window controls were rendered and screenshotted with the headless capture tool:
+[settings.png](screenshots/settings.png), [preflight.png](screenshots/preflight.png).
+
+Full suite after these changes: **168 tests pass**.
+
+## 11. Incident during verification
 
 While cleaning up the headless test compositor, a pattern-match killed the
 desktop session's own `kwin_wayland`/`Xwayland` instead of only the test ones.

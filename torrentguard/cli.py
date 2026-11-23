@@ -178,6 +178,61 @@ def cmd_info(args: argparse.Namespace) -> int:
 
 
 def cmd_download(args: argparse.Namespace) -> int:
+    from . import jobs
+    job_id = os.environ.get("TG_JOB_ID", "")
+    if args.detach and not job_id:
+        return _spawn_download(args)
+    try:
+        code = _cmd_download(args)
+    except Exception as exc:                       # noqa: BLE001
+        if job_id:
+            jobs.update(job_id, status="error", error=f"{type(exc).__name__}: {exc}")
+        raise
+    if job_id:
+        jobs.update(job_id, status="done" if code == 0 else "error")
+    return code
+
+
+def _spawn_download(args: argparse.Namespace) -> int:
+    """Start this download as a detached background job and return at once."""
+    from . import jobs
+    argv = [sys.executable, "-m", "torrentguard", "download", args.source]
+    argv += ["-d", os.path.abspath(os.path.expanduser(args.dir or DEFAULT_DIR))]
+    if args.all:
+        argv.append("--all")
+    if args.only_ext:
+        argv += ["--only-ext", args.only_ext]
+    if args.no_scan:
+        argv.append("--no-scan")
+    if args.quarantine_caution:
+        argv.append("--quarantine-caution")
+    if args.vpn:
+        argv += ["--vpn", args.vpn]
+    if args.require_vpn:
+        argv.append("--require-vpn")
+    if args.max_download:
+        argv += ["--max-download", str(args.max_download)]
+    if args.announce_port:
+        argv += ["--announce-port", str(args.announce_port)]
+    if args.magnet_timeout:
+        argv += ["--magnet-timeout", str(args.magnet_timeout)]
+    if args.tracker:
+        for tracker_url in args.tracker:
+            argv += ["--tracker", tracker_url]
+    if args.peer:
+        argv += ["--peer", str(args.peer[0]), str(args.peer[1])]
+    argv += ["--yes", "--quiet"]
+    status_path = os.path.join(jobs.state_dir(), "jobs", "download-status.json")
+    job = jobs.spawn(argv, kind="download",
+                     label=os.path.basename(args.source.rstrip("/"))[:60],
+                     status_path=status_path)
+    print(f"  started in the background: job {job['id']}")
+    print(f"  log: {job['log']}")
+    print(f"  stop with: torrentguard jobs stop {job['id']}")
+    return 0
+
+
+def _cmd_download(args: argparse.Namespace) -> int:
     hints: list[tuple[str, int]] = []
     if args.peer:
         try:
@@ -257,6 +312,7 @@ def cmd_download(args: argparse.Namespace) -> int:
         require_vpn=bool(vpn_guard),
         announce_interval=args.announce_interval,
         announce_port=args.announce_port,
+        max_download_bps=int(args.max_download * 1024) if args.max_download else 0,
         resume=not args.no_resume,
         recheck=args.recheck,
         read_timeout=args.read_timeout,
@@ -266,7 +322,21 @@ def cmd_download(args: argparse.Namespace) -> int:
     for host, port in hints + magnet_peers:
         engine.add_peer_hint(host, port)
     printer = ProgressPrinter(quiet=args.quiet)
-    engine.on_progress = printer
+    job_id = os.environ.get("TG_JOB_ID", "")
+    if job_id:
+        from . import jobs as jobs_mod
+
+        def _progress(snap: dict) -> None:
+            printer(snap)
+            jobs_mod.update(job_id, percent=round(snap["percent"], 1),
+                            rate=round(snap["rate"], 0), peers=snap["peers"],
+                            downloaded=snap["downloaded"],
+                            uploaded=snap["uploaded"],
+                            pieces=f"{snap['pieces_done']}/{snap['pieces_total']}",
+                            status="running")
+        engine.on_progress = _progress
+    else:
+        engine.on_progress = printer
 
     print(f"\n  saving to {download_dir}")
     print("  mode: download-only (no upload, no listening port)\n")
@@ -344,6 +414,120 @@ def cmd_audit(args: argparse.Namespace) -> int:
     print(f"  VPN guard: {report['vpn_reason']}")
     for note in report["notes"]:
         print(f"  note: {note}")
+    return 0
+
+
+def cmd_seed(args: argparse.Namespace) -> int:
+    """Share a finished torrent (upload only, no listening port)."""
+    from . import seeder as seeder_mod
+    torrent = os.path.abspath(os.path.expanduser(args.torrent))
+    share = os.path.abspath(os.path.expanduser(args.share))
+    if not os.path.isfile(torrent):
+        print(f"{PROG}: no such torrent file: {torrent}", file=sys.stderr)
+        return 1
+    if not os.path.isdir(share):
+        print(f"{PROG}: share folder does not exist: {share}", file=sys.stderr)
+        return 1
+
+    if args.detach and not os.environ.get("TG_JOB_ID"):
+        from . import jobs as jobs_mod
+        status = args.status_file or os.path.join(
+            jobs_mod.state_dir(), "share-status.json")
+        argv = [sys.executable, "-m", "torrentguard", "seed", torrent,
+                "--share", share, "--slots", str(args.slots),
+                "--limit", str(args.limit), "--duration", str(args.duration),
+                "--announce-port", str(args.announce_port),
+                "--status-file", os.path.abspath(status)]
+        if args.peer:
+            argv += ["--peer", str(args.peer[0]), str(args.peer[1])]
+        if args.allow_partial:
+            argv.append("--allow-partial")
+        if args.quiet:
+            argv.append("--quiet")
+        job = jobs_mod.spawn(argv, kind="seed",
+                             label=os.path.basename(share.rstrip("/"))[:60],
+                             status_path=os.path.abspath(status))
+        print(f"  sharing in the background: job {job['id']}")
+        print(f"  log: {job['log']}")
+        print(f"  stop with: torrentguard jobs stop {job['id']}")
+        return 0
+
+    inner_tail = [
+        torrent, "--share", share,
+        "--slots", str(args.slots),
+        "--limit", str(args.limit),
+        "--duration", str(args.duration),
+        "--announce-port", str(args.announce_port),
+    ]
+    if args.peer:
+        inner_tail += ["--peer", str(args.peer[0]), str(args.peer[1])]
+    if args.allow_partial:
+        inner_tail.append("--allow-partial")
+    if args.status_file:
+        inner_tail += ["--status-file", os.path.abspath(args.status_file)]
+    if args.quiet:
+        inner_tail.append("--quiet")
+
+    isolated = args.isolated and not os.environ.get("TG_SANDBOXED")
+    if isolated:
+        from .sandbox import build_bwrap_argv, bwrap_available
+        if not bwrap_available():
+            print(f"{PROG}: --isolated needs bubblewrap (bwrap) installed",
+                  file=sys.stderr)
+            return 1
+        from .sandbox import SANDBOX_SHARE
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        state_dir = os.path.join(os.path.expanduser("~"), ".local", "state",
+                                 "torrentguard")
+        os.makedirs(state_dir, exist_ok=True)
+        # inside the sandbox the share lives at a fixed path; status goes to
+        # the one writable directory we expose
+        inner_tail_sandboxed = list(inner_tail)
+        share_index = inner_tail_sandboxed.index("--share") + 1
+        inner_tail_sandboxed[share_index] = SANDBOX_SHARE
+        status_path = ""
+        if args.status_file:
+            status_path = os.path.abspath(args.status_file)
+            if not status_path.startswith(state_dir + os.sep):
+                print("  note: the sandbox can only write to the app state "
+                      "folder; status goes to " + state_dir, file=sys.stderr)
+                status_path = os.path.join(state_dir, "seed-status.json")
+        else:
+            status_path = os.path.join(state_dir, "seed-status.json")
+        inner_tail_sandboxed += ["--status-file", status_path]
+        inner = [sys.executable, "-m", "torrentguard", "seed",
+                 *inner_tail_sandboxed, "--sandboxed"]
+        argv = build_bwrap_argv(share, root, inner, rw_dir=state_dir,
+                                ro_files=[torrent])
+        print("  sandbox: only the share folder is visible (read-only); "
+              "network shared", file=sys.stderr)
+        os.execvp(argv[0], argv)
+        return 1
+    return seeder_mod.main(inner_tail)
+
+
+def cmd_jobs(args: argparse.Namespace) -> int:
+    from . import jobs
+    if args.action == "stop":
+        if not args.job_id:
+            print("usage: torrentguard jobs stop <id>", file=sys.stderr)
+            return 1
+        ok = jobs.stop(args.job_id)
+        print(f"  {'stopped' if ok else 'no such job'}: {args.job_id}")
+        return 0 if ok else 1
+    entries = jobs.list_jobs()
+    if not entries:
+        print("  no background jobs")
+        return 0
+    print(f"  {'id':10} {'kind':8} {'status':8} {'peers':5} {'up':>9}  label")
+    for job in entries:
+        uploaded = job.get("uploaded", 0)
+        print(f"  {job['id']:10} {job.get('kind', '?'):8} "
+              f"{job.get('status', '?'):8} {str(job.get('peers', '-')):5} "
+              f"{uploaded:>9}  {job.get('label', '')[:40]}")
+        if job.get("percent") is not None:
+            print(f"             {job['percent']}%  {job.get('rate', 0) / 1024:.0f} KiB/s"
+                  f"  {job.get('downloaded', 0) / 1048576:.1f} MiB")
     return 0
 
 
@@ -450,6 +634,8 @@ def build_parser() -> argparse.ArgumentParser:
                       help="seconds to wait for magnet metadata (default 30)")
     p_dl.add_argument("--stop-after", type=int, default=None,
                       metavar="BYTES", help="stop once this much is verified")
+    p_dl.add_argument("--detach", action="store_true",
+                      help="run in the background and return immediately")
     p_dl.add_argument("--quiet", action="store_true")
     p_dl.add_argument("--no-resume", action="store_true",
                       help="ignore pieces verified in an earlier run")
@@ -457,6 +643,8 @@ def build_parser() -> argparse.ArgumentParser:
                       help="re-hash files already on disk instead of trusting "
                            "the saved progress")
     p_dl.add_argument("--announce-interval", type=int, default=900)
+    p_dl.add_argument("--max-download", type=float, default=0, metavar="KBPS",
+                      help="download speed limit in KiB/s (0 = unlimited)")
     p_dl.add_argument("--announce-port", type=int, default=6881,
                       help="port to advertise to trackers (nothing listens on "
                            "it; some trackers dislike 0)")
@@ -474,6 +662,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--require-vpn", action="store_true")
     p_audit.add_argument("--vpn", default=None)
     p_audit.set_defaults(func=cmd_audit)
+
+    p_seed = sub.add_parser("seed", help="share (upload) a finished torrent "
+                            "without opening a port")
+    p_seed.add_argument("torrent", help="path to the .torrent file")
+    p_seed.add_argument("--share", required=True,
+                        help="folder containing the completed files")
+    p_seed.add_argument("--limit", type=float, default=0,
+                        help="upload limit in KiB/s (0 = unlimited)")
+    p_seed.add_argument("--slots", type=int, default=8,
+                        help="simultaneous peers served (default 8)")
+    p_seed.add_argument("--duration", type=float, default=0,
+                        help="stop after N seconds (0 = until stopped)")
+    p_seed.add_argument("--announce-port", type=int, default=6881)
+    p_seed.add_argument("--peer", nargs=2, metavar=("IP", "PORT"), default=None)
+    p_seed.add_argument("--allow-partial", action="store_true")
+    p_seed.add_argument("--status-file", default="")
+    p_seed.add_argument("--isolated", action="store_true",
+                        help="run inside bubblewrap: only the share folder "
+                             "is visible, read-only")
+    p_seed.add_argument("--sandboxed", action="store_true", help=argparse.SUPPRESS)
+    p_seed.add_argument("--detach", action="store_true",
+                        help="run in the background and return immediately")
+    p_seed.add_argument("--quiet", action="store_true")
+    p_seed.set_defaults(func=cmd_seed)
+
+    p_jobs = sub.add_parser("jobs", help="list or stop background jobs")
+    p_jobs.add_argument("action", nargs="?", default="list",
+                        choices=["list", "stop"])
+    p_jobs.add_argument("job_id", nargs="?", default="")
+    p_jobs.set_defaults(func=cmd_jobs)
 
     p_doc = sub.add_parser("doctor", help="check this machine can run safely")
     p_doc.set_defaults(func=cmd_doctor)
