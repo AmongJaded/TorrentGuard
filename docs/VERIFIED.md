@@ -277,6 +277,31 @@ tracker), and the error lists the trackers that were tried.
 After the fix the reported magnet resolves in about a second (108 files,
 208.5 GiB, verified against the magnet's hash) and the whole suite is green.
 
+### And a second one: resolving worked, downloading still had no peers
+
+The user then reported that the download itself stopped with
+"no peers found for this torrent". Reproduced: the magnet's tracker answered
+direct announces in under a second with 80 peers, but the **engine's** announce
+timed out and its tracker log stayed empty, so no peers were ever added.
+
+The difference was one field. Measured against the same tracker:
+
+| `numwant` | result |
+|---|---|
+| 50 | ok, 50 peers, ~1.0 s |
+| 80 | ok, 80 peers, 0.8 s |
+| **100** | **silent drop → timeout** |
+| **200** | **silent drop → timeout** |
+
+The engine defaulted to `numwant=100`; the tracker ignores announces above its
+cap instead of replying with an error. Combined with a 300 s backoff after a
+failed round and a `no_peers_timeout` of 90 s, the download could never start.
+Fixes: default `numwant=50`, retry with <=50 when an announce times out,
+deadline-bounded announces (was up to ~60 s) with an outer `wait_for`, failed
+tracker rounds retried in 10/20/40 s, and peers met during metadata resolution
+are passed to the engine as hints. Verified: after the change the engine had
+3 live peers connected 0.5 s after start, without waiting for the tracker.
+
 ## 9. Still not supported
 
 * **DHT (BEP 5)** is deliberately absent: it announces your IP to strangers and

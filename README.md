@@ -228,6 +228,18 @@ or use the `.torrent` file:
 torrentguard download '<magnet>' --tracker udp://tracker.opentrackr.org:1337/announce
 ```
 
+**A magnet resolves, but the download then says "no peers found"** — the
+download announces to the same tracker, and some trackers silently ignore an
+announce that asks for a large peer list (this one dropped `numwant=100` but
+answered `numwant=50/80` instantly). The client now asks for 50 and retries
+with a lower number, retries failed announces within seconds, and reuses the
+peers it met while resolving the magnet. If it still happens, add a tracker or
+change the advertised port:
+
+```bash
+torrentguard download '<magnet>' --tracker udp://tracker.opentrackr.org:1337/announce --announce-port 51413
+```
+
 **A tracker rejects the announce** — the client advertises port 6881 by default,
 which is informational only (nothing listens on it). Some trackers are strict
 about the advertised port; override it with `--announce-port <n>`.
