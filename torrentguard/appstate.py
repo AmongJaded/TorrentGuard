@@ -318,6 +318,28 @@ class AppState:
     def job(self, job_id: str) -> dict | None:
         return next((job for job in self.jobs() if job["id"] == job_id), None)
 
+    def pause_job(self, job_id: str) -> bool:
+        ok = jobs.pause(job_id)
+        self.log(f"job {job_id} {'paused' if ok else 'cannot be paused'}")
+        self._changed()
+        return ok
+
+    def resume_job(self, job_id: str) -> bool:
+        job = jobs.resume(job_id)
+        if job is None:
+            self.log(f"job {job_id} cannot be resumed")
+        else:
+            self.selected_job = job_id
+            self.log(f"job {job_id} resumed")
+        self._changed()
+        return job is not None
+
+    def restart_job(self, job_id: str) -> bool:
+        job = jobs.restart(job_id)
+        self.log(f"job {job_id} {'restarted' if job else 'cannot be restarted'}")
+        self._changed()
+        return job is not None
+
     def stop_job(self, job_id: str) -> bool:
         ok = jobs.stop(job_id)
         self.log(f"job {job_id} {'stopped' if ok else 'not found'}")

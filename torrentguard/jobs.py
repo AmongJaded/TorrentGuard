@@ -22,7 +22,8 @@ import subprocess
 import time
 
 __all__ = ["state_dir", "spawn", "list_jobs", "load", "update", "stop",
-           "refresh", "log_path", "new_id", "remove"]
+           "refresh", "log_path", "new_id", "remove", "pause", "resume",
+           "restart"]
 
 STATE_DIR = os.path.join(os.path.expanduser("~"), ".local", "state", "torrentguard")
 JOBS_DIR = os.path.join(STATE_DIR, "jobs")
@@ -131,9 +132,101 @@ def _alive(pid: int) -> bool:
         return True
 
 
+def _proc_stat(pid: int) -> tuple[str, int] | None:
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            rest = fh.read().rsplit(b")", 1)[1].strip().split()
+        return rest[0].decode(), int(rest[1])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def _tree(pid: int) -> list[int]:
+    """pid plus all of its descendants (sudo -> bwrap -> python)."""
+    if not _alive(pid):
+        return []
+    seen: list[int] = [pid]
+    index = 0
+    while index < len(seen) and len(seen) < 64:
+        current = seen[index]
+        index += 1
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            stat = _proc_stat(int(entry))
+            if stat is not None and stat[1] == current and int(entry) not in seen:
+                seen.append(int(entry))
+    return seen
+
+
+def _signal_tree(pid: int, sig: int) -> list[int]:
+    pids = _tree(pid)
+    for target in pids:
+        try:
+            os.kill(target, sig)
+        except OSError:
+            pass
+    return pids
+
+
+def pause(job_id: str) -> bool:
+    """Freeze a running job (and its sandbox children) with SIGSTOP."""
+    job = load(job_id)
+    if job is None:
+        return False
+    if job.get("status") == "paused":
+        return True
+    pid = job.get("pid", 0)
+    if not _alive(pid):
+        return False
+    pids = _signal_tree(pid, signal.SIGSTOP)
+    update(job_id, status="paused", paused_pids=pids)
+    return True
+
+
+def resume(job_id: str) -> dict | None:
+    """Continue a paused job, or relaunch a stopped one from its record."""
+    job = load(job_id)
+    if job is None:
+        return None
+    if job.get("status") == "paused":
+        pids = [p for p in (job.get("paused_pids") or [job.get("pid", 0)])
+                if _alive(p)]
+        if pids:
+            for target in pids:
+                try:
+                    os.kill(target, signal.SIGCONT)
+                except OSError:
+                    pass
+            update(job_id, status="running", paused_pids=[])
+            return load(job_id)
+    if _alive(job.get("pid", 0)):
+        return job
+    return restart(job_id)
+
+
+def restart(job_id: str) -> dict | None:
+    """Stop (if needed) and relaunch a job with the same command."""
+    job = load(job_id)
+    if job is None:
+        return None
+    if _alive(job.get("pid", 0)):
+        stop(job_id)
+    argv = list(job.get("argv") or [])
+    if not argv:
+        return None
+    extra = {key: job[key] for key in
+             ("download_dir", "source", "files", "size") if key in job}
+    return spawn(argv, kind=job.get("kind", "download"),
+                 label=job.get("label", ""),
+                 status_path=job.get("status_path", ""),
+                 extra=extra, job_id=job_id)
+
+
 def refresh(job: dict) -> dict:
     """Merge liveness and the optional status file into a job record."""
-    if job.get("status") == "running" and not _alive(job.get("pid", 0)):
+    status = job.get("status")
+    if status in ("running", "paused") and not _alive(job.get("pid", 0)):
         job["status"] = "stopped"
     status_path = job.get("status_path") or ""
     if status_path and os.path.exists(status_path):
@@ -153,6 +246,9 @@ def refresh(job: dict) -> dict:
                         job[key] = extra[key]
                 if extra.get("state") in ("stopped", "error"):
                     job["status"] = extra["state"]
+                if (job.get("status") == "paused"
+                        and _alive(job.get("pid", 0))):
+                    job["status"] = "paused"
         except (OSError, ValueError):
             pass
     return job
@@ -171,13 +267,14 @@ def list_jobs(active_only: bool = False, keep_finished: float = 3600.0) -> list[
             continue
         job = refresh(job)
         age = now - job.get("updated", job.get("started", now))
-        if job.get("status") != "running" and age > keep_finished:
+        if (job.get("status") not in ("running", "paused")
+                and age > keep_finished):
             try:
                 os.unlink(_path(job["id"]))
             except OSError:
                 pass
             continue
-        if active_only and job.get("status") != "running":
+        if active_only and job.get("status") not in ("running", "paused"):
             continue
         jobs.append(job)
     jobs.sort(key=lambda j: j.get("started", 0), reverse=True)
@@ -198,21 +295,25 @@ def stop(job_id: str) -> bool:
         return False
     pid = job.get("pid")
     if not _alive(pid):
-        update(job_id, status="stopped")
+        update(job_id, status="stopped", paused_pids=[])
         return True
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except OSError:
-        return False
+    if job.get("status") == "paused":
+        for target in (job.get("paused_pids") or [pid]):
+            try:
+                os.kill(target, signal.SIGCONT)
+            except OSError:
+                pass
+    pids = _signal_tree(pid, signal.SIGTERM)
     deadline = time.time() + 5
     while time.time() < deadline:
-        if not _alive(pid):
+        if not any(_alive(p) for p in pids):
             break
         time.sleep(0.1)
-    if _alive(pid):
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
-    update(job_id, status="stopped")
+    for target in pids:
+        if _alive(target):
+            try:
+                os.kill(target, signal.SIGKILL)
+            except OSError:
+                pass
+    update(job_id, status="stopped", paused_pids=[])
     return True

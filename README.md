@@ -108,8 +108,13 @@ The main window shows **downloads**, not file lists:
   *Download selected* starts a detached job and the dialog closes.
 * The list shows every download and share with kind, status, %, speed, peers,
   size and age. Selecting one shows a progress bar, live stats, an ETA and a
-  **speed graph**; **Peers…** opens the connected-peer table, **Share** offers
-  the finished torrent for upload, **Open folder** jumps to the files.
+  **speed graph**.
+* **Resume / Pause / Restart / Stop.** Resume continues a paused job, and for a
+  stopped one it relaunches it from its saved command and pieces (so a stopped
+  download picks up where it left off). Pause freezes a live job (the whole
+  sandbox process tree); Restart stops and starts it again. Double-clicking a
+  row resumes it. **Share** offers a finished torrent for upload; **More ▾** has
+  open-folder, peers, remove-record and clear-finished.
 * **Settings…** has three tabs — speed limits, sharing (upload), and background
   jobs:
 
@@ -153,8 +158,11 @@ torrentguard download big.torrent --isolated --max-download 800
 
 # background jobs
 torrentguard download big.torrent --detach
-torrentguard jobs            # running jobs
+torrentguard jobs            # running and paused jobs
 torrentguard jobs --all      # include finished ones
+torrentguard jobs pause <id>     # freeze a live job
+torrentguard jobs resume <id>    # continue paused, or relaunch a stopped job
+torrentguard jobs restart <id>   # stop and start again
 ```
 
 ## Why the last percent can crawl (and what the app does about it)
@@ -181,7 +189,8 @@ re-verified and kept, so resume is quick.
 
 * **Downloads and shares are detached jobs.** Each has a JSON record and a log
   under `~/.local/state/torrentguard/`. Closing the window does not stop them;
-  reopening lists them again. Finished records are pruned after an hour.
+  reopening lists them again, and a stopped job can be resumed from that record
+  even after a reboot. Finished records are pruned after an hour.
 * **All settings** live in `~/.config/torrentguard/settings.json` (0600):
   download folder, speed limits, sandbox switches, notifications, safe mode,
   scan-after, quarantine-caution, magnet timeout, VPN interface/require, theme.

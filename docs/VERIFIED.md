@@ -550,7 +550,33 @@ the test suite dropped from 10 s to 0.1 s for that case.
 
 Full suite: **193 tests pass**.
 
-## 15. Incident during verification
+## 15. Resume / Pause / Restart
+
+The GUI had Stop but no way back, and the user's three downloads were all
+`stopped` (processes gone), which reads as "paused jobs I cannot unpause".
+
+* `jobs.pause(id)` sends SIGSTOP to the **whole process tree** (download python,
+  or `sudo -> bwrap -> python` for the separate uploader) and records
+  `paused_pids`; `resume` sends SIGCONT. Paused jobs count as active, survive a
+  window restart, and are never pruned while alive.
+* `jobs.resume(id)` on a **stopped** job relaunches it from the stored `argv`
+  and metadata with a fresh record on the same id, so resume works after the
+  process (or the whole app) is gone. `jobs.restart(id)` stops first and does
+  the same. Resuming with current code means a download stopped before the
+  end-game fix now continues with block racing enabled.
+* `jobs.stop` also signals the tree now (it previously left sandbox children
+  behind), and resumes paused jobs before terminating them.
+* GUI: Resume (accent, double-click too), Pause, Restart, Stop, Share and a
+  `More ▾` menu (folder/peers/remove/clear); the row shows `paused` in amber and
+  the details panel explains how to continue.
+* Tests (`tests/test_job_control.py`): pause freezes the process (`/proc` state
+  `T`), pause covers the whole tree, resume continues the same pid, resume of a
+  stopped job gets a new pid and `running` status, restart replaces the pid,
+  paused jobs appear in `active_only`.
+
+Full suite: **198 tests pass**.
+
+## 16. Incident during verification
 
 While cleaning up the headless test compositor, a pattern-match killed the
 desktop session's own `kwin_wayland`/`Xwayland` instead of only the test ones.

@@ -174,14 +174,25 @@ class TorrentGuardGUI:
         top.pack(fill="x")
         ttk.Label(top, text="Downloads", style="Panel.TLabel",
                   font=("DejaVu Sans", 13, "bold")).pack(side="left")
-        for text, command in (("Stop", self._stop_selected),
-                              ("Open folder", self._open_folder),
-                              ("Peers…", self._peers_selected),
-                              ("Share", self._share_selected),
-                              ("Remove", self._remove_selected),
-                              ("Clear finished", self._clear_finished)):
-            ttk.Button(top, text=text, command=command).pack(
-                side="right", padx=4)
+        more = ttk.Menubutton(top, text="More ▾", style="TButton")
+        menu = tk.Menu(more, tearoff=0, bg=PANEL, fg=FG,
+                       activebackground=SELECTION, activeforeground=FG,
+                       bd=0)
+        for label, command in (("Open folder", self._open_folder),
+                               ("Peers…", self._peers_selected),
+                               ("Remove record", self._remove_selected),
+                               ("Clear finished", self._clear_finished)):
+            menu.add_command(label=label, command=command)
+        more.configure(menu=menu)
+        more.pack(side="right", padx=3)
+        actions = [("Resume", self._resume_selected, "Accent.TButton"),
+                   ("Pause", self._pause_selected, "TButton"),
+                   ("Restart", self._restart_selected, "TButton"),
+                   ("Stop", self._stop_selected, "TButton"),
+                   ("Share", self._share_selected, "TButton")]
+        for text, command, style_name in reversed(actions):
+            ttk.Button(top, text=text, command=command,
+                       style=style_name).pack(side="right", padx=3)
 
         wrap = ttk.Frame(jobs_frame, style="Panel.TFrame")
         wrap.pack(fill="both", expand=True, pady=(10, 0))
@@ -200,6 +211,7 @@ class TorrentGuardGUI:
         self.tree.tag_configure("running", foreground=OK)
         self.tree.tag_configure("error", foreground=BAD)
         self.tree.tag_configure("done", foreground=MUTED)
+        self.tree.tag_configure("paused", foreground=WARN)
         self.tree.tag_configure("stopped", foreground=MUTED)
         self.tree.tag_configure("odd", background=_mix(PANEL, PANEL_ALT, 0.45))
         scroll = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
@@ -207,6 +219,7 @@ class TorrentGuardGUI:
         self.tree.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self._select_changed())
+        self.tree.bind("<Double-1>", lambda _e: self._resume_selected())
 
         details = ttk.Frame(outer, style="Panel.TFrame", padding=(14, 10))
         details.pack(fill="x", pady=(10, 0))
@@ -394,6 +407,7 @@ class TorrentGuardGUI:
             for index, job in enumerate(fetched):
                 status = job.get("status", "?")
                 tag = ("running" if status == "running" else
+                       "paused" if status == "paused" else
                        "error" if status in ("error", "failed") else
                        "done" if status == "done" else "stopped")
                 shown = ("sharing" if job.get("kind") == "seed"
@@ -415,9 +429,10 @@ class TorrentGuardGUI:
                 self.tree.selection_set(selected)
             elif fetched:
                 self.tree.selection_set(fetched[0]["id"])
-        active = sum(1 for job in fetched if job.get("status") == "running")
+        running = sum(1 for job in fetched if job.get("status") == "running")
+        paused = sum(1 for job in fetched if job.get("status") == "paused")
         self.active_label.configure(
-            text=f"{active} running · {len(fetched)} total")
+            text=f"{running} running · {paused} paused · {len(fetched)} total")
         self._refresh_details()
 
     def _selected_job(self) -> dict | None:
@@ -450,7 +465,17 @@ class TorrentGuardGUI:
         self.job_title.configure(
             text=f"{job.get('label', '?')}   ·   "
                  f"{'sharing' if kind == 'seed' and status == 'running' else status}")
-        if kind == "download":
+        if kind not in ("download", "seed"):
+            text = ({"paused": "paused — press Resume (or double-click) "
+                               "to continue",
+                     "stopped": "stopped — Resume continues, Restart runs it "
+                                "again",
+                     "done": "finished"}.get(status, status))
+            for _frame, value in (self.card_speed, self.card_peers,
+                                  self.card_downloaded, self.card_eta):
+                value.configure(text="—")
+            percent = 0.0
+        elif kind == "download":
             if status == "running":
                 text = f"{job.get('percent', 0):.1f}%"
                 if peers == 0:
@@ -464,6 +489,11 @@ class TorrentGuardGUI:
                 text = (f"complete — {human(downloaded)} downloaded"
                         + (f"   ·   {job['files']} file(s)"
                            if job.get("files") else ""))
+            elif status == "paused":
+                text = "paused — press Resume (or double-click) to continue"
+            elif status == "stopped":
+                text = ("stopped — press Resume to continue from the last "
+                        "saved pieces, or Restart to run it again")
             else:
                 text = f"{status}: {job.get('error') or 'see the job log'}"
             eta = ("--:--" if not (total and rate)
@@ -486,11 +516,14 @@ class TorrentGuardGUI:
             percent = 0.0
         colour = (BAD if status in ("error", "failed") else
                   OK if status == "done" else
+                  WARN if status in ("paused",) else
                   WARN if (kind == "download" and peers == 0
                            and status == "running") else MUTED)
         self.job_status.configure(text=text, fg=colour)
         if status in ("error", "failed"):
             bar_style = "Bad.Horizontal.TProgressbar"
+        elif status in ("paused", "stopped"):
+            bar_style = "Wait.Horizontal.TProgressbar"
         elif status == "running" and peers == 0 and kind == "download":
             bar_style = "Wait.Horizontal.TProgressbar"
         else:
@@ -602,6 +635,32 @@ class TorrentGuardGUI:
             self._dirty = True
 
     # -- job actions -----------------------------------------------------
+    def _resume_selected(self) -> None:
+        job = self._selected_job()
+        if job and job.get("status") in ("paused", "stopped", "error",
+                                          "failed"):
+            if self.state.resume_job(job["id"]):
+                self._job_sig = ()
+                self._refresh_jobs()
+                if job["id"] in self._jobs:
+                    self.tree.selection_set(job["id"])
+
+    def _pause_selected(self) -> None:
+        job = self._selected_job()
+        if job and job.get("status") == "running":
+            self.state.pause_job(job["id"])
+            self._job_sig = ()
+            self._refresh_jobs()
+
+    def _restart_selected(self) -> None:
+        job = self._selected_job()
+        if job:
+            self.state.restart_job(job["id"])
+            self._job_sig = ()
+            self._refresh_jobs()
+            if job["id"] in self._jobs:
+                self.tree.selection_set(job["id"])
+
     def _stop_selected(self) -> None:
         job = self._selected_job()
         if job and job.get("status") == "running":

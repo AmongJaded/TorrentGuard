@@ -648,12 +648,23 @@ def cmd_seed(args: argparse.Namespace) -> int:
 
 def cmd_jobs(args: argparse.Namespace) -> int:
     from . import jobs
-    if args.action == "stop":
+    if args.action in ("stop", "pause", "resume", "restart"):
         if not args.job_id:
-            print("usage: torrentguard jobs stop <id>", file=sys.stderr)
+            print(f"usage: torrentguard jobs {args.action} <id>",
+                  file=sys.stderr)
             return 1
-        ok = jobs.stop(args.job_id)
-        print(f"  {'stopped' if ok else 'no such job'}: {args.job_id}")
+        if args.action == "stop":
+            ok = jobs.stop(args.job_id)
+            print(f"  {'stopped' if ok else 'no such job'}: {args.job_id}")
+        elif args.action == "pause":
+            ok = jobs.pause(args.job_id)
+            print(f"  {'paused' if ok else 'cannot pause'}: {args.job_id}")
+        else:
+            job = (jobs.resume if args.action == "resume"
+                   else jobs.restart)(args.job_id)
+            ok = job is not None
+            print(f"  {args.action}d: {args.job_id}" if ok
+                  else f"  cannot {args.action}: {args.job_id}")
         return 0 if ok else 1
     entries = jobs.list_jobs(active_only=not getattr(args, "all", False))
     if not entries:
@@ -920,7 +931,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_jobs = sub.add_parser("jobs", help="list or stop background jobs")
     p_jobs.add_argument("action", nargs="?", default="list",
-                        choices=["list", "stop"])
+                        choices=["list", "stop", "pause", "resume", "restart"])
     p_jobs.add_argument("job_id", nargs="?", default="")
     p_jobs.add_argument("--all", action="store_true",
                         help="include finished jobs")
