@@ -84,7 +84,24 @@ def load_source(source: str, *, magnet_timeout: float = 30.0,
 
 
 def select_files(meta: MetaInfo, *, safe: bool, only_ext: str | None,
-                 all_files: bool) -> list[bool]:
+                 all_files: bool, files: str | None = None) -> list[bool]:
+    if files:
+        wanted: set[int] = set()
+        for token in files.replace(" ", "").split(","):
+            if not token:
+                continue
+            try:
+                number = int(token)
+            except ValueError:
+                raise TorrentError(
+                    f"--files expects file numbers, got {token!r}") from None
+            if not 1 <= number <= len(meta.files):
+                raise TorrentError(
+                    f"--files number {number} is out of range (1..{len(meta.files)})")
+            wanted.add(number - 1)
+        if not wanted:
+            raise TorrentError("--files selected no files")
+        return [index in wanted for index in range(len(meta.files))]
     wanted_exts = None
     if only_ext:
         wanted_exts = {e.strip().lower().lstrip(".")
@@ -168,7 +185,7 @@ def cmd_info(args: argparse.Namespace) -> int:
     meta = load_source(args.source, magnet_timeout=args.magnet_timeout,
                        extra_trackers=args.tracker)
     selection = select_files(meta, safe=not args.all, only_ext=None,
-                             all_files=args.all)
+                             all_files=args.all, files=getattr(args, "files", None))
     print_preflight(meta, selection)
     if meta.trackers:
         print("\n  trackers:")
@@ -180,6 +197,8 @@ def cmd_info(args: argparse.Namespace) -> int:
 def cmd_download(args: argparse.Namespace) -> int:
     from . import jobs
     job_id = os.environ.get("TG_JOB_ID", "")
+    if args.isolated and not os.environ.get("TG_SANDBOXED"):
+        return _run_isolated_download(args)
     if args.detach and not job_id:
         return _spawn_download(args)
     try:
@@ -190,6 +209,12 @@ def cmd_download(args: argparse.Namespace) -> int:
         raise
     if job_id:
         jobs.update(job_id, status="done" if code == 0 else "error")
+        from .notify import notify
+        label = os.path.basename(args.source.rstrip("/")) or "download"
+        if code == 0:
+            notify("TorrentGuard", f"{label}: download finished")
+        else:
+            notify("TorrentGuard", f"{label}: stopped (see job log)")
     return code
 
 
@@ -212,6 +237,10 @@ def _spawn_download(args: argparse.Namespace) -> int:
         argv.append("--require-vpn")
     if args.max_download:
         argv += ["--max-download", str(args.max_download)]
+    if args.files:
+        argv += ["--files", args.files]
+    if args.isolated:
+        argv.append("--isolated")
     if args.announce_port:
         argv += ["--announce-port", str(args.announce_port)]
     if args.magnet_timeout:
@@ -232,6 +261,60 @@ def _spawn_download(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_isolated_download(args: argparse.Namespace) -> int:
+    """Re-exec this download inside bubblewrap (only the target folder is writable)."""
+    from . import jobs
+    from .sandbox import build_download_sandbox, bwrap_available
+    if not bwrap_available():
+        print(f"{PROG}: --isolated needs bubblewrap (bwrap) installed",
+              file=sys.stderr)
+        return 1
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    state = jobs.state_dir()
+    download_dir = os.path.abspath(os.path.expanduser(args.dir or DEFAULT_DIR))
+    os.makedirs(download_dir, exist_ok=True)
+    inner = [sys.executable, "-m", "torrentguard", "download", args.source,
+             "-d", download_dir, "--sandboxed"]
+    if args.all:
+        inner.append("--all")
+    if args.only_ext:
+        inner += ["--only-ext", args.only_ext]
+    if args.files:
+        inner += ["--files", args.files]
+    if args.no_scan:
+        inner.append("--no-scan")
+    if args.quarantine_caution:
+        inner.append("--quarantine-caution")
+    if args.max_download:
+        inner += ["--max-download", str(args.max_download)]
+    if args.tracker:
+        for tracker_url in args.tracker:
+            inner += ["--tracker", tracker_url]
+    if args.peer:
+        inner += ["--peer", str(args.peer[0]), str(args.peer[1])]
+    if args.vpn:
+        inner += ["--vpn", args.vpn]
+    if args.require_vpn:
+        inner.append("--require-vpn")
+    if args.magnet_timeout:
+        inner += ["--magnet-timeout", str(args.magnet_timeout)]
+    if args.announce_port:
+        inner += ["--announce-port", str(args.announce_port)]
+    if args.yes:
+        inner.append("--yes")
+    if args.quiet:
+        inner.append("--quiet")
+    ro_files: list[str] = []
+    if os.path.isfile(args.source):
+        ro_files.append(os.path.abspath(args.source))
+    argv = build_download_sandbox(download_dir, state, root, inner,
+                                  ro_files=ro_files)
+    print("  sandbox: only the download folder and app state are writable; "
+          "the rest of your home is not visible", file=sys.stderr)
+    os.execvp(argv[0], argv)
+    return 1
+
+
 def _cmd_download(args: argparse.Namespace) -> int:
     hints: list[tuple[str, int]] = []
     if args.peer:
@@ -248,7 +331,8 @@ def _cmd_download(args: argparse.Namespace) -> int:
         if extra not in meta.trackers:
             meta.trackers.append(extra)
     selection = select_files(meta, safe=not args.all,
-                             only_ext=args.only_ext, all_files=args.all)
+                             only_ext=args.only_ext, all_files=args.all,
+                             files=args.files)
     print_preflight(meta, selection)
     if not any(selection):
         print("\n  nothing selected to download.")
@@ -326,13 +410,25 @@ def _cmd_download(args: argparse.Namespace) -> int:
     if job_id:
         from . import jobs as jobs_mod
 
+        history: list[int] = []
+        last_write = {"at": 0.0}
+
         def _progress(snap: dict) -> None:
             printer(snap)
+            now = time.monotonic()
+            if now - last_write["at"] < 2.0 and snap["percent"] < 100:
+                return
+            last_write["at"] = now
+            history.append(int(snap["rate"]))
+            del history[:-120]
             jobs_mod.update(job_id, percent=round(snap["percent"], 1),
                             rate=round(snap["rate"], 0), peers=snap["peers"],
                             downloaded=snap["downloaded"],
                             uploaded=snap["uploaded"],
                             pieces=f"{snap['pieces_done']}/{snap['pieces_total']}",
+                            name=snap.get("name", ""),
+                            rate_history=history,
+                            peers_detail=snap.get("peers_detail", []),
                             status="running")
         engine.on_progress = _progress
     else:
@@ -438,6 +534,18 @@ def cmd_seed(args: argparse.Namespace) -> int:
                 "--limit", str(args.limit), "--duration", str(args.duration),
                 "--announce-port", str(args.announce_port),
                 "--status-file", os.path.abspath(status)]
+        if args.listen:
+            argv += ["--listen", str(args.listen)]
+        if args.share_bytes:
+            argv += ["--share-bytes", str(args.share_bytes)]
+        if args.share_ratio:
+            argv += ["--share-ratio", str(args.share_ratio)]
+        if args.only_on_ac:
+            argv.append("--only-on-ac")
+        if args.night:
+            argv += ["--night", args.night]
+        if args.notify:
+            argv.append("--notify")
         if args.peer:
             argv += ["--peer", str(args.peer[0]), str(args.peer[1])]
         if args.allow_partial:
@@ -459,6 +567,18 @@ def cmd_seed(args: argparse.Namespace) -> int:
         "--duration", str(args.duration),
         "--announce-port", str(args.announce_port),
     ]
+    if args.listen:
+        inner_tail += ["--listen", str(args.listen)]
+    if args.share_bytes:
+        inner_tail += ["--share-bytes", str(args.share_bytes)]
+    if args.share_ratio:
+        inner_tail += ["--share-ratio", str(args.share_ratio)]
+    if args.only_on_ac:
+        inner_tail.append("--only-on-ac")
+    if args.night:
+        inner_tail += ["--night", args.night]
+    if args.notify:
+        inner_tail.append("--notify")
     if args.peer:
         inner_tail += ["--peer", str(args.peer[0]), str(args.peer[1])]
     if args.allow_partial:
@@ -608,6 +728,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="show as if executables were selected")
     p_info.add_argument("--magnet-timeout", type=float, default=30.0,
                         help="seconds to wait for magnet metadata (default 30)")
+    p_info.add_argument("--files", default=None,
+                        help="only show/select these 1-based file numbers")
     p_info.add_argument("--tracker", action="append", default=None,
                         metavar="URL", help="extra tracker to try while "
                         "resolving a magnet (repeatable)")
@@ -621,6 +743,9 @@ def build_parser() -> argparse.ArgumentParser:
                       help="download executable/script files too (off by default)")
     p_dl.add_argument("--only-ext", default=None,
                       help="only download these extensions, e.g. mp4,mkv,flac")
+    p_dl.add_argument("--files", default=None,
+                      help="comma-separated 1-based file numbers to download "
+                           "exactly (see `info`); overrides safe mode")
     p_dl.add_argument("--no-scan", action="store_true", help="skip the scan step")
     p_dl.add_argument("--quarantine-caution", action="store_true",
                       help="also quarantine documents/archives")
@@ -640,6 +765,10 @@ def build_parser() -> argparse.ArgumentParser:
                       help="seconds to wait for magnet metadata (default 30)")
     p_dl.add_argument("--stop-after", type=int, default=None,
                       metavar="BYTES", help="stop once this much is verified")
+    p_dl.add_argument("--isolated", action="store_true",
+                      help="sandbox the download with bubblewrap (only the "
+                           "target folder is writable)")
+    p_dl.add_argument("--sandboxed", action="store_true", help=argparse.SUPPRESS)
     p_dl.add_argument("--detach", action="store_true",
                       help="run in the background and return immediately")
     p_dl.add_argument("--quiet", action="store_true")
@@ -683,6 +812,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_seed.add_argument("--announce-port", type=int, default=6881)
     p_seed.add_argument("--peer", nargs=2, metavar=("IP", "PORT"), default=None)
     p_seed.add_argument("--allow-partial", action="store_true")
+    p_seed.add_argument("--listen", type=int, default=0, metavar="PORT",
+                        help="accept inbound peers on PORT (0 = dial out only)")
+    p_seed.add_argument("--share-bytes", type=int, default=0,
+                        help="stop after uploading this many bytes")
+    p_seed.add_argument("--share-ratio", type=float, default=0.0,
+                        help="stop after uploading N times the torrent size")
+    p_seed.add_argument("--only-on-ac", action="store_true")
+    p_seed.add_argument("--night", default="", metavar="H-H")
+    p_seed.add_argument("--notify", action="store_true")
     p_seed.add_argument("--status-file", default="")
     p_seed.add_argument("--isolated", action="store_true",
                         help="run inside bubblewrap: only the share folder "
@@ -715,10 +853,18 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Iterable[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
+    job_id = os.environ.get("TG_JOB_ID", "")
     try:
-        return int(args.func(args) or 0)
+        code = int(args.func(args) or 0)
+        if job_id:
+            from . import jobs as _jobs
+            _jobs.update(job_id, status="done" if code == 0 else "error")
+        return code
     except (TorrentError, EngineError) as exc:
         print(f"\n{PROG}: {exc}", file=sys.stderr)
+        if job_id:
+            from . import jobs as _jobs
+            _jobs.update(job_id, status="error", error=str(exc)[:300])
         return 1
     except KeyboardInterrupt:
         return 130

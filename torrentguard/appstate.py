@@ -1,9 +1,15 @@
-"""UI-independent application state: everything the GUI needs, testable.
+"""Application logic for the GUI: resolve a source, pick files, start a job.
 
-The tkinter layer only renders this object and forwards clicks.  All the
-decisions -- what is selected, whether the download may start, what the risk
-badges say, what happens after the download -- live here, so they can be
-tested without a display.
+The GUI no longer runs a torrent engine inside its own process.  Every download
+is a detached `torrentguard download` job (`jobs.py`), which gives the main
+window exactly what it should show — *downloads*, not their file tables — and
+makes background running, multiple concurrent downloads and crash-transparency
+fall out for free.
+
+File selection happens once per torrent, in a dialog fed by this module:
+`resolve()` parses a .torrent or resolves a magnet, `rows_from_meta()` applies
+safe-mode defaults, and `start_download()` turns the ticks into an explicit
+`--files` list for the CLI job.
 """
 
 from __future__ import annotations
@@ -11,31 +17,24 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
-import shutil
-import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
 from enum import Enum
 
-from . import guard, jobs, magnet, metainfo, netshield, signatures
-from .engine import Engine, EngineConfig, EngineError, make_peer_id
-from .metainfo import MetaInfo, TorrentError
+from . import jobs, magnet, metainfo, netshield, signatures
+from .metainfo import MetaInfo
 from .signatures import Risk
-from .storage import Storage
 
 DEFAULT_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "TorrentGuard")
 
 
 class Phase(str, Enum):
     IDLE = "idle"
-    METADATA = "metadata"
-    PREFLIGHT = "preflight"
-    DOWNLOADING = "downloading"
-    SCANNING = "scanning"
-    DONE = "done"
+    RESOLVING = "resolving"
+    SELECTING = "selecting"
+    RUNNING = "running"
     ERROR = "error"
-    CANCELLED = "cancelled"
 
 
 @dataclass(slots=True)
@@ -44,23 +43,20 @@ class Settings:
     safe_mode: bool = True
     scan_after: bool = True
     quarantine_caution: bool = False
-    vpn_iface: str | None = None
-    require_vpn: bool = False
-    only_ext: str = ""
-    announce_interval: int = 900
-    read_timeout: float = 90.0
-    no_peers_timeout: float = 90.0
-    peer_hints: list[tuple[str, int]] = field(default_factory=list)
-    recheck: bool = False
-    magnet_timeout: float = 30.0
     max_download_kbps: float = 0.0
     max_upload_kbps: float = 0.0
-    share_after: bool = False
+    sandbox_downloads: bool = False
+    sandbox_uploads: bool = True
+    notify: bool = True
+    vpn_iface: str | None = None
+    require_vpn: bool = False
+    magnet_timeout: float = 40.0
+    magnet_peer_hints: list[tuple[str, int]] = field(default_factory=list)
 
 
 @dataclass(slots=True)
 class FileRow:
-    index: int
+    number: int                 # 1-based, what the user sees
     relpath: str
     size: int
     risk: int
@@ -98,33 +94,23 @@ def human_time(seconds: float | None) -> str:
 class AppState:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or Settings()
-        self.phase: Phase = Phase.IDLE
+        self.phase = Phase.IDLE
         self.meta: MetaInfo | None = None
-        self.source: str = ""
-        self.selection: list[bool] = []
+        self.source = ""
+        self.torrent_path = ""
         self.rows: list[FileRow] = []
-        self.snapshot: dict = {}
+        self.error = ""
         self.log_lines: list[str] = []
-        self.scan_report = None
-        self.error: str = ""
-        self.engine: Engine | None = None
-        self._thread: threading.Thread | None = None
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._lock = threading.Lock()
-        self._cancel_requested = False
-        self._audit: dict = {}
-        self._audit_at = 0.0
-        self._magnet_peers: list[tuple[str, int]] = []
-        self._choke_warned = False
+        self.selected_job = ""
         self.on_change = None
-        self.refresh_audit()
+        self._lock = threading.Lock()
 
-    # -- housekeeping ----------------------------------------------------
+    # -- plumbing --------------------------------------------------------
     def log(self, message: str) -> None:
         stamp = time.strftime("%H:%M:%S")
         with self._lock:
             self.log_lines.append(f"{stamp}  {message}")
-            del self.log_lines[:-400]
+            del self.log_lines[:-500]
         self._changed()
 
     def _changed(self) -> None:
@@ -134,423 +120,194 @@ class AppState:
             except Exception:
                 pass
 
-    @property
-    def busy(self) -> bool:
-        return self.phase in (Phase.DOWNLOADING, Phase.SCANNING, Phase.METADATA)
-
-    def refresh_audit(self, force: bool = True) -> None:
-        """Re-read interfaces/listeners, but not on every UI repaint."""
-        now = time.monotonic()
-        if not force and now - self._audit_at < 2.0:
-            return
-        self._audit_at = now
-        try:
-            self._audit = netshield.audit(require_vpn=self.settings.require_vpn,
-                                          vpn_iface=self.settings.vpn_iface)
-        except netshield.InterfaceError as exc:
-            self._audit = {"error": str(exc), "notes": [], "interfaces": [],
-                           "vpn_ifaces": [], "no_listener": True,
-                           "listening_sockets": [], "mesh_ifaces": []}
-
-    def badges(self) -> list[tuple[str, bool]]:
-        """(label, is_good) chips for the header."""
-        clam = guard.find_clamscan()
-        self.refresh_audit(force=False)
-        vpn_ok = self._audit.get("vpn_ok", True)
-        vpn_label = "VPN: off" if not self.settings.vpn_iface else (
-            f"VPN: {self.settings.vpn_iface}" if vpn_ok
-            else f"VPN DOWN: {self.settings.vpn_iface}")
-        return [
-            ("no upload", True),
-            ("no open port", self._audit.get("no_listener", True)),
-            ("hash-verified", True),
-            (vpn_label, vpn_ok),
-            ("ClamAV on" if clam else "heuristics only", bool(clam)),
-            ("safe mode" if self.settings.safe_mode else "ALL files", True),
-        ]
-
-    # -- opening a torrent -----------------------------------------------
-    def open_torrent(self, path: str) -> bool:
-        path = (path or "").strip().strip("'\"")
-        if not path:
+    # -- resolving -------------------------------------------------------
+    def resolve(self, source: str) -> bool:
+        source = (source or "").strip().strip("'\"")
+        if not source:
             return False
-        if metainfo.looks_like_magnet(path):
+        self.error = ""
+        self.source = source
+        self.meta = None
+        self.rows = []
+        self.torrent_path = ""
+        if metainfo.looks_like_magnet(source):
             try:
-                info = metainfo.parse_magnet(path)
-            except TorrentError as exc:
-                self.error = str(exc)
-                self.log(f"bad magnet link: {exc}")
-                self.phase = Phase.ERROR
-                self._changed()
+                info = metainfo.parse_magnet(source)
+            except metainfo.TorrentError as exc:
+                self._fail(str(exc))
                 return False
-            self.meta = None
-            self.rows = []
-            self.selection = []
-            self.error = ""
-            self._magnet_peers = []
-            self.phase = Phase.METADATA
-            self.source = path
-            self.log(f"magnet {info.info_hash_hex}: fetching metadata from peers")
+            self.phase = Phase.RESOLVING
+            self.log(f"magnet {info.info_hash_hex}: fetching metadata")
             threading.Thread(target=self._resolve_magnet, args=(info,),
                              name="tg-magnet", daemon=True).start()
             self._changed()
             return True
-        try:
-            meta = metainfo.read_torrent_file(path)
-        except (TorrentError, OSError) as exc:
-            self.error = str(exc)
-            self.log(f"cannot open torrent: {exc}")
-            self.phase = Phase.ERROR
-            self._changed()
+        if not os.path.isfile(source):
+            self._fail(f"no such file: {source}")
             return False
-        self.meta = meta
-        self.source = path
-        self.error = ""
-        self.scan_report = None
-        self.phase = Phase.PREFLIGHT
-        self._apply_selection()
-        counts = meta.risk_summary()["counts"]
-        self.log(f"opened {meta.name}: {human(meta.total_length)}, "
-                 f"{len(meta.files)} file(s) — safe={counts['safe']} "
-                 f"caution={counts['caution']} danger={counts['danger']}")
-        if counts["danger"]:
-            self.log(f"{counts['danger']} executable/script file(s) are BLOCKED "
-                     f"by safe mode and will not be downloaded")
-        self._changed()
+        try:
+            meta = metainfo.read_torrent_file(source)
+        except (metainfo.TorrentError, OSError) as exc:
+            self._fail(str(exc))
+            return False
+        self._ready(meta, source)
         return True
 
     def _resolve_magnet(self, info) -> None:
         try:
+            hints = self.settings.magnet_peer_hints or None
             meta = asyncio.run(magnet.metadata_from_magnet(
                 info, timeout=self.settings.magnet_timeout,
-                peer_hints=self.settings.peer_hints or None,
-                peer_sink=self._magnet_peers,
-                log=lambda msg: self.log(msg)))
-        except magnet.MagnetError as exc:
-            self.error = str(exc)
-            self.log(f"magnet failed: {exc}")
-            self.phase = Phase.ERROR
-            self._changed()
+                peer_hints=hints, log=lambda msg: self.log(msg)))
+        except Exception as exc:                       # noqa: BLE001
+            self._fail(str(exc))
             return
-        except Exception as exc:                      # noqa: BLE001
-            self.error = f"{type(exc).__name__}: {exc}"
-            self.log(f"magnet failed: {self.error}")
-            self.phase = Phase.ERROR
-            self._changed()
+        out_dir = os.path.join(jobs.state_dir(), "torrents")
+        os.makedirs(out_dir, exist_ok=True)
+        path = os.path.join(out_dir, meta.info_hash_hex + ".torrent")
+        try:
+            with open(path, "wb") as fh:
+                fh.write(metainfo.to_torrent_bytes(meta))
+            os.chmod(path, 0o600)
+        except OSError as exc:
+            self._fail(f"cannot store the resolved torrent: {exc}")
             return
+        self._ready(meta, path, log_prefix="metadata verified: ")
+
+    def _ready(self, meta: MetaInfo, torrent_path: str,
+               log_prefix: str = "opened: ") -> None:
         self.meta = meta
-        self.phase = Phase.PREFLIGHT
-        self._apply_selection()
+        self.torrent_path = torrent_path
+        self.phase = Phase.SELECTING
+        self.rows = self.rows_from_meta(meta)
         counts = meta.risk_summary()["counts"]
-        self.log(f"metadata verified: {meta.name}, {len(meta.files)} file(s), "
+        self.log(f"{log_prefix}{meta.name}: {len(meta.files)} file(s), "
                  f"{human(meta.total_length)} — safe={counts['safe']} "
                  f"caution={counts['caution']} danger={counts['danger']}")
         self._changed()
 
-    def _apply_selection(self) -> None:
-        assert self.meta is not None
-        only = {e.strip().lower().lstrip(".")
-                for e in self.settings.only_ext.split(",") if e.strip()}
-        self.selection = []
-        for f in self.meta.files:
-            keep = True
-            if self.settings.safe_mode and f.risk == Risk.DANGER:
-                keep = False
-            if only:
-                keep = keep and signatures.extension_of(f.path[-1]) in only
-            self.selection.append(keep)
-        self.rows = [
-            FileRow(index=i, relpath=f.relpath, size=f.length, risk=int(f.risk),
-                    selected=self.selection[i],
-                    reasons="; ".join((f.assessment.reasons if f.assessment else [])[:2]))
-            for i, f in enumerate(self.meta.files)]
-
-    def toggle_row(self, index: int) -> None:
-        if not self.meta or not (0 <= index < len(self.rows)) or self.busy:
-            return
-        self.selection[index] = not self.selection[index]
-        self.rows[index].selected = self.selection[index]
+    def _fail(self, message: str) -> None:
+        self.error = message
+        self.phase = Phase.ERROR
+        self.log(f"error: {message}")
         self._changed()
 
+    # -- file rows -------------------------------------------------------
+    def rows_from_meta(self, meta: MetaInfo) -> list[FileRow]:
+        rows = []
+        for index, entry in enumerate(meta.files):
+            selected = True
+            if self.settings.safe_mode and entry.risk == Risk.DANGER:
+                selected = False
+            rows.append(FileRow(
+                number=index + 1, relpath=entry.relpath, size=entry.length,
+                risk=int(entry.risk), selected=selected,
+                reasons="; ".join((entry.assessment.reasons
+                                   if entry.assessment else [])[:2])))
+        return rows
+
+    def toggle_row(self, number: int) -> None:
+        for row in self.rows:
+            if row.number == number:
+                row.selected = not row.selected
+                self._changed()
+                return
+
     def select_all(self, value: bool) -> None:
-        if not self.meta or self.busy:
-            return
-        self.selection = [value] * len(self.meta.files)
-        for i, row in enumerate(self.rows):
+        for row in self.rows:
             row.selected = value
         self._changed()
 
     def select_safe_only(self) -> None:
-        if not self.meta or self.busy:
-            return
-        self.settings.safe_mode = True
-        self._apply_selection()
+        for row in self.rows:
+            row.selected = row.risk != int(Risk.DANGER)
         self._changed()
 
-    def clear(self) -> None:
-        if self.busy:
-            return
-        self.meta = None
-        self.rows = []
-        self.selection = []
-        self.error = ""
-        self.scan_report = None
-        self.snapshot = {}
-        self.phase = Phase.IDLE
-        self._changed()
-
-    # -- derived numbers -------------------------------------------------
-    def selected_files(self) -> int:
-        return sum(1 for s in self.selection if s)
+    def selected_rows(self) -> list[FileRow]:
+        return [row for row in self.rows if row.selected]
 
     def selected_bytes(self) -> int:
-        if not self.meta:
-            return 0
-        return sum(f.length for f, s in zip(self.meta.files, self.selection) if s)
+        return sum(row.size for row in self.rows if row.selected)
 
-    def blocked_count(self) -> int:
-        if not self.meta:
-            return 0
-        return sum(1 for f, s in zip(self.meta.files, self.selection)
-                   if not s and f.risk == Risk.DANGER)
+    def selected_numbers(self) -> list[int]:
+        return [row.number for row in self.rows if row.selected]
 
+    def danger_selected(self) -> int:
+        return sum(1 for row in self.rows
+                   if row.selected and row.risk == int(Risk.DANGER))
+
+    # -- starting --------------------------------------------------------
     def can_start(self) -> tuple[bool, str]:
-        if not self.meta:
-            if self.phase == Phase.METADATA:
+        if self.meta is None or self.phase != Phase.SELECTING:
+            if self.phase == Phase.RESOLVING:
                 return False, "resolving magnet metadata…"
-            return False, "open a .torrent first"
-        if self.busy:
-            return False, "already running"
-        if self.selected_files() == 0:
+            return False, "open a torrent or magnet first"
+        if not self.selected_rows():
             return False, "no files selected"
         if not self.meta.trackers:
             return False, "this torrent has no usable tracker"
+        free = 0
+        try:
+            import shutil
+            free = shutil.disk_usage(os.path.dirname(
+                self.settings.download_dir) or ".").free
+        except OSError:
+            free = 1 << 62
+        if self.selected_bytes() > free:
+            return False, f"not enough disk space ({human(free)} free)"
         if self.settings.require_vpn:
             ok, reason = netshield.make_vpn_guard(
                 self.settings.vpn_iface, require=True)()
             if not ok:
                 return False, f"VPN guard: {reason}"
-        free = shutil.disk_usage(os.path.dirname(self.settings.download_dir)
-                                 or ".").free
-        if self.selected_bytes() > free:
-            return False, f"not enough disk space ({human(free)} free)"
         return True, ""
 
-    # -- running ---------------------------------------------------------
-    def start(self) -> bool:
+    def start_download(self) -> str:
         ok, reason = self.can_start()
         if not ok:
             self.log(f"cannot start: {reason}")
-            self._changed()
-            return False
+            return ""
         assert self.meta is not None
-        self._cancel_requested = False
-        self.error = ""
-        self.phase = Phase.DOWNLOADING
-        self.snapshot = {}
-        self.log("starting download (download-only: no upload, no listening port)")
-        self._thread = threading.Thread(target=self._run, name="tg-app", daemon=True)
-        self._thread.start()
-        self._changed()
-        return True
-
-    def _run(self) -> None:
-        try:
-            asyncio.run(self._run_async())
-        except Exception as exc:                       # never kill the GUI
-            self.error = f"{type(exc).__name__}: {exc}"
-            self.phase = Phase.ERROR
-            self.log(f"engine crashed: {self.error}")
-            self._changed()
-
-    async def _run_async(self) -> None:
-        assert self.meta is not None
-        self._loop = asyncio.get_running_loop()
-        if self._cancel_requested:
-            self.phase = Phase.CANCELLED
-            self._changed()
-            return
-        settings = self.settings
-        os.makedirs(settings.download_dir, exist_ok=True)
-        bind = None
-        vpn_guard = None
-        if settings.vpn_iface:
-            try:
-                bind = netshield.bind_address_for(settings.vpn_iface)
-            except netshield.InterfaceError as exc:
-                self.error = f"VPN guard: {exc}"
-                self.phase = Phase.ERROR
-                self.log(self.error)
-                self._changed()
-                return
-            vpn_guard = netshield.make_vpn_guard(settings.vpn_iface,
-                                                 require=settings.require_vpn)
-            ok, reason = vpn_guard()
-            self.log(f"network: {reason}")
-            if settings.require_vpn and not ok:
-                self.error = f"VPN guard: {reason}"
-                self.phase = Phase.ERROR
-                self._changed()
-                return
-        store = Storage(self.meta, settings.download_dir, selection=self.selection)
-        cfg = EngineConfig(
-            download_dir=settings.download_dir,
-            peer_id=make_peer_id(),
-            bind_address=bind,
-            require_vpn=bool(vpn_guard and settings.require_vpn),
-            announce_interval=settings.announce_interval,
-            read_timeout=settings.read_timeout,
-            no_peers_timeout=settings.no_peers_timeout,
-            recheck=settings.recheck,
-            max_download_bps=int(settings.max_download_kbps * 1024),
-        )
-        engine = Engine(self.meta, cfg, store=store, vpn_check=vpn_guard)
-        hints = list(settings.peer_hints or []) + list(self._magnet_peers)
-        if hints:
-            engine.add_peer_hints(hints)
-        self.engine = engine
-        engine.on_progress = self._on_progress
-        snap = await engine.run()
-        with self._lock:
-            self.snapshot = snap
-        if snap["error"] and not snap["complete"]:
-            self.error = snap["error"]
-            self.log(f"stopped: {snap['error']}")
-            self.phase = Phase.ERROR if not self._cancel_requested else Phase.CANCELLED
-            self._changed()
-            return
-        if not snap["complete"]:
-            self.phase = Phase.CANCELLED
-            self.log("cancelled — verified pieces are kept for a later resume")
-            self._changed()
-            return
-        self.log(f"download complete: {human(snap['verified'])} verified, "
-                 f"uploaded {snap['uploaded']} bytes")
-        if not settings.scan_after:
-            self.phase = Phase.DONE
-            self._changed()
-            return
-        self.phase = Phase.SCANNING
-        self._changed()
-        report = await asyncio.to_thread(
-            guard.scan_download, settings.download_dir, self.meta,
-            policy=guard.Policy(quarantine_caution=settings.quarantine_caution))
-        self.scan_report = report
-        for verdict in report.verdicts:
-            if verdict.action == "quarantine":
-                self.log(f"QUARANTINED {verdict.relpath}: {'; '.join(verdict.reasons[:2])}")
-        self.log(f"scan: {len(report.verdicts)} checked, "
-                 f"{len(report.dangerous)} dangerous, "
-                 f"{len(report.quarantined)} quarantined")
-        self.phase = Phase.DONE
-        if self.settings.share_after:
-            self.share_current()
-        self._changed()
-
-    def _on_progress(self, snap: dict) -> None:
-        with self._lock:
-            self.snapshot = snap
-        peers = snap.get("peers", 0)
-        choked = snap.get("choked", 0)
-        if peers >= 5 and choked >= peers and not self._choke_warned:
-            self._choke_warned = True
-            self.log(f"all {peers} connected peers are choking us — this swarm "
-                     f"is not sending data to a download-only client "
-                     f"(it may be fake, or its upload slots are saturated). "
-                     f"The app keeps trying fresh peers.")
-        elif choked < peers:
-            self._choke_warned = False
-        self._changed()
-
-    def cancel(self) -> None:
-        if not self.busy:
-            return
-        self._cancel_requested = True
-        loop = self._loop
-        engine = self.engine
-        if loop is not None and engine is not None:
-            try:
-                loop.call_soon_threadsafe(engine.request_stop)
-            except RuntimeError:
-                pass
-        self.log("cancel requested")
-
-    # -- sharing / background -------------------------------------------
-    def _torrent_file_for_sharing(self) -> str:
-        source = self.source
-        if source.lower().endswith(".torrent") and os.path.isfile(source):
-            return os.path.abspath(source)
-        if self.meta is None:
-            raise RuntimeError("no torrent loaded")
-        out_dir = os.path.join(jobs.state_dir(), "torrents")
-        os.makedirs(out_dir, exist_ok=True)
-        path = os.path.join(out_dir, self.meta.info_hash_hex + ".torrent")
-        if not os.path.exists(path):
-            with open(path, "wb") as fh:
-                fh.write(metainfo.to_torrent_bytes(self.meta))
-            os.chmod(path, 0o600)
-        return path
-
-    def share_current(self) -> str:
-        """Share the torrent just downloaded (upload only, sandboxed)."""
-        if self.meta is None:
-            return ""
-        try:
-            torrent = self._torrent_file_for_sharing()
-        except Exception as exc:                       # noqa: BLE001
-            self.log(f"cannot prepare sharing: {exc}")
-            return ""
-        return self.start_sharing(torrent, self.settings.download_dir,
-                                  self.settings.max_upload_kbps)
-
-    def start_sharing(self, torrent_path: str, share_dir: str,
-                      limit_kbps: float = 0) -> str:
-        share_dir = os.path.abspath(share_dir)
-        label = os.path.basename(share_dir.rstrip("/")) or "share"
-        job_id = jobs.new_id("seed", label)
-        status = os.path.join(jobs.state_dir(), "jobs", f"seed-{job_id}.json")
-        argv = [sys.executable, "-m", "torrentguard", "seed",
-                os.path.abspath(torrent_path), "--share", share_dir,
-                "--limit", str(float(limit_kbps or 0)), "--isolated",
-                "--status-file", status, "--quiet"]
-        job = jobs.spawn(argv, kind="seed", label=label, status_path=status,
-                         job_id=job_id)
-        self.log(f"sharing {share_dir} in the background (job {job['id']}, "
-                 f"sandboxed, {('%g KiB/s' % limit_kbps) if limit_kbps else 'no'} "
-                 f"upload limit)")
-        self._changed()
-        return job["id"]
-
-    def start_background(self) -> str:
-        """Start the current download as a detached background job."""
-        if not self.source:
-            self.log("nothing to download yet")
-            return ""
-        params = [sys.executable, "-m", "torrentguard", "download", self.source,
-                  "-d", self.settings.download_dir, "--yes", "--quiet"]
+        argv = [sys.executable, "-m", "torrentguard", "download",
+                self.torrent_path, "-d", self.settings.download_dir,
+                "--yes", "--quiet",
+                "--files", ",".join(str(n) for n in self.selected_numbers())]
         if self.settings.max_download_kbps:
-            params += ["--max-download", str(self.settings.max_download_kbps)]
-        if not self.settings.safe_mode:
-            params.append("--all")
-        if self.settings.only_ext:
-            params += ["--only-ext", self.settings.only_ext]
+            argv += ["--max-download", str(self.settings.max_download_kbps)]
         if not self.settings.scan_after:
-            params.append("--no-scan")
+            argv.append("--no-scan")
         if self.settings.quarantine_caution:
-            params.append("--quarantine-caution")
+            argv.append("--quarantine-caution")
+        if self.settings.sandbox_downloads:
+            argv.append("--isolated")
         if self.settings.vpn_iface:
-            params += ["--vpn", self.settings.vpn_iface]
+            argv += ["--vpn", self.settings.vpn_iface]
         if self.settings.require_vpn:
-            params.append("--require-vpn")
-        job = jobs.spawn(params, kind="download",
-                         label=os.path.basename(self.source.rstrip("/"))[:60])
-        self.log(f"download started in the background (job {job['id']}); "
-                 f"it keeps running when this window closes")
+            argv.append("--require-vpn")
+        env = {"TG_NO_NOTIFY": "1"} if not self.settings.notify else {}
+        job = jobs.spawn(argv, kind="download",
+                         label=self.meta.name[:60], extra_env=env,
+                         extra={"source": self.torrent_path,
+                                "download_dir": self.settings.download_dir,
+                                "files": len(self.selected_numbers()),
+                                "size": self.selected_bytes()})
+        self.selected_job = job["id"]
+        self.phase = Phase.RUNNING
+        self.log(f"download started as job {job['id']} "
+                 f"({len(self.selected_rows())} file(s), "
+                 f"{human(self.selected_bytes())})")
         self._changed()
         return job["id"]
 
-    def background_jobs(self) -> list[dict]:
-        return jobs.list_jobs()
+    # -- jobs ------------------------------------------------------------
+    def jobs(self) -> list[dict]:
+        return jobs.list_jobs(active_only=False)
+
+    def active_jobs(self) -> list[dict]:
+        return [job for job in self.jobs() if job.get("status") == "running"]
+
+    def job(self, job_id: str) -> dict | None:
+        return next((job for job in self.jobs() if job["id"] == job_id), None)
 
     def stop_job(self, job_id: str) -> bool:
         ok = jobs.stop(job_id)
@@ -558,32 +315,29 @@ class AppState:
         self._changed()
         return ok
 
-    def scan_existing(self) -> None:
-        """Scan the download directory without a torrent (folder mode)."""
-        if self.busy:
-            return
-        folder = self.settings.download_dir
-        if not os.path.isdir(folder):
-            self.log(f"no such folder: {folder}")
-            return
-        self.phase = Phase.SCANNING
+    def clear_finished(self) -> int:
+        removed = 0
+        for job in self.jobs():
+            if job.get("status") != "running" and jobs.remove(job["id"]):
+                removed += 1
+        self.log(f"removed {removed} finished job record(s)")
         self._changed()
-        try:
-            report = guard.scan_download(
-                folder, None,
-                policy=guard.Policy(quarantine_caution=self.settings.quarantine_caution))
-        finally:
-            self.phase = Phase.DONE
-        self.scan_report = report
-        self.log(f"scan of {folder}: {len(report.verdicts)} files, "
-                 f"{len(report.quarantined)} quarantined")
-        self._changed()
+        return removed
 
-    # -- post-download ---------------------------------------------------
-    def open_folder(self) -> None:
-        folder = self.settings.download_dir
+    def remove_job(self, job_id: str) -> bool:
+        ok = jobs.remove(job_id)
+        if self.selected_job == job_id:
+            self.selected_job = ""
+        self._changed()
+        return ok
+
+    def open_folder(self, job: dict | None = None) -> None:
+        folder = (job or {}).get("download_dir") or self.settings.download_dir
         if not os.path.isdir(folder):
+            self.log(f"folder does not exist yet: {folder}")
             return
+        import shutil
+        import subprocess
         for opener in ("xdg-open", "kioclient6", "kioclient"):
             exe = shutil.which(opener)
             if exe:
@@ -595,43 +349,72 @@ class AppState:
                     continue
         self.log(f"downloads are in {folder}")
 
-    def progress_text(self) -> str:
-        snap = self.snapshot
-        if self.phase == Phase.METADATA:
-            return "resolving magnet metadata from peers…"
-        if not snap:
-            if self.meta:
-                return (f"ready: {self.selected_files()}/{len(self.meta.files)} files, "
-                        f"{human(self.selected_bytes())}")
-            return "open a .torrent file to begin"
-        if snap.get("complete"):
-            return (f"complete — {human(snap['verified'])} verified, "
-                    f"{len(self.scan_report.quarantined) if self.scan_report else 0} "
-                    f"quarantined")
-        choked = snap.get("choked", 0)
-        choke_note = f" ({choked} choking)" if choked else ""
-        return (f"{snap.get('percent', 0):.1f}%   "
-                f"{human(snap.get('rate', 0))}/s   "
-                f"peers {snap.get('peers', 0)}{choke_note}   "
-                f"{human(snap.get('left', 0))} left   "
-                f"eta {human_time(snap.get('eta'))}")
+    def share_job(self, job: dict) -> str:
+        """Share a finished download (upload only, sandboxed)."""
+        return self.share_paths(job.get("source") or "",
+                                job.get("download_dir")
+                                or self.settings.download_dir)
 
-    def summary_text(self) -> str:
-        meta = self.meta
-        if meta is None:
-            if self.phase == Phase.METADATA:
-                return "magnet link received — asking peers for the file list …"
-            return "Download-only torrent client with a malware firewall."
-        counts = meta.risk_summary()["counts"]
-        return (f"{meta.name}\n"
-                f"{human(meta.total_length)} · {len(meta.files)} file(s) · "
-                f"{len(meta.trackers)} tracker(s)\n"
-                f"risk: safe={counts['safe']} caution={counts['caution']} "
-                f"danger={counts['danger']} · selected "
-                f"{self.selected_files()}/{len(meta.files)} "
-                f"({human(self.selected_bytes())})\n"
-                f"sha1 {meta.info_hash_hex}")
+    def share_paths(self, torrent: str, folder: str, *,
+                    limit_kbps: float | None = None,
+                    listen_port: int = 0,
+                    share_bytes: int = 0) -> str:
+        source, folder = torrent, folder
+        if not (source.lower().endswith(".torrent") and os.path.isfile(source)):
+            self.log("no .torrent file to share")
+            return ""
+        limit = self.settings.max_upload_kbps if limit_kbps is None else limit_kbps
+        argv = [sys.executable, "-m", "torrentguard", "seed", source,
+                "--share", folder, "--limit", str(limit), "--quiet"]
+        if listen_port:
+            argv += ["--listen", str(listen_port)]
+        if share_bytes:
+            argv += ["--share-bytes", str(share_bytes)]
+        if self.settings.notify:
+            argv.append("--notify")
+        if self.settings.sandbox_uploads:
+            argv.append("--isolated")
+        env = {"TG_NO_NOTIFY": "1"} if not self.settings.notify else {}
+        share = jobs.spawn(argv, kind="seed",
+                           label=os.path.basename(folder.rstrip("/"))[:60],
+                           extra_env=env,
+                           extra={"download_dir": folder, "source": source})
+        self.log(f"sharing {folder} as job {share['id']}")
+        self._changed()
+        return share["id"]
 
-    @property
-    def audit(self) -> dict:
-        return self._audit
+    def scan_folder(self) -> str:
+        folder = self.settings.download_dir
+        if not os.path.isdir(folder):
+            self.log(f"no such folder: {folder}")
+            return ""
+        argv = [sys.executable, "-m", "torrentguard", "scan", folder]
+        job = jobs.spawn(argv, kind="scan",
+                         label=os.path.basename(folder.rstrip("/"))[:60],
+                         extra={"download_dir": folder})
+        self.log(f"scanning {folder} as job {job['id']}")
+        self._changed()
+        return job["id"]
+
+    # -- display helpers -------------------------------------------------
+    def job_progress_text(self, job: dict | None) -> str:
+        if not job:
+            return "no download selected"
+        status = job.get("status", "")
+        if status == "running":
+            percent = job.get("percent", 0)
+            rate = job.get("rate", 0) or 0
+            peers = job.get("peers", 0)
+            downloaded = job.get("downloaded", 0)
+            total = job.get("size") or 0
+            left = max(0, total - downloaded) if total else 0
+            eta = left / rate if rate and left else None
+            return (f"{percent:.1f}%   {human(rate)}/s   peers {peers}   "
+                    f"{human(downloaded)} of {human(total) if total else '?'}   "
+                    f"eta {human_time(eta)}")
+        if status == "done":
+            return (f"complete — {human(job.get('downloaded', 0))} downloaded, "
+                    f"{human(job.get('uploaded', 0))} uploaded")
+        if status == "error":
+            return f"stopped: {job.get('error') or 'see log'}"
+        return status or "idle"

@@ -8,6 +8,11 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from helpers import BasePeer
+from torrentguard import metainfo, mktorrent
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 from torrentguard.ratelimit import TokenBucket, kbps_to_bps
 from torrentguard.sandbox import SANDBOX_SHARE, build_bwrap_argv, bwrap_available
 
@@ -95,3 +100,37 @@ class TestSandbox(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSandboxedDownload(unittest.IsolatedAsyncioTestCase):
+    @unittest.skipUnless(bwrap_available(), "bubblewrap not installed")
+    async def test_isolated_download_writes_the_file(self):
+        payload = os.urandom(40_000)
+        raw = mktorrent.build_torrent("iso", [(["f.bin"], payload)],
+                                      piece_length=16384)
+        meta = metainfo.parse_torrent(raw)
+        tmp = tempfile.mkdtemp(prefix="tg-sbx-dl-")
+        torrent = os.path.join(tmp, "iso.torrent")
+        with open(torrent, "wb") as fh:
+            fh.write(raw)
+        download_dir = os.path.join(tmp, "dl")
+        os.makedirs(download_dir, exist_ok=True)
+        seeder = BasePeer(meta, payload)
+        await seeder.start()
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = dict(os.environ)
+        env["PYTHONPATH"] = repo
+        env["TORRENTGUARD_DISABLE_CLAMAV"] = "1"
+        cmd = [sys.executable, "-m", "torrentguard", "download", torrent,
+               "-d", download_dir, "--peer", "127.0.0.1", str(seeder.port),
+               "--isolated", "--yes", "--quiet", "--no-scan"]
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, env=env, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT)
+        try:
+            out = await asyncio.wait_for(proc.communicate(), timeout=120)
+        finally:
+            await seeder.stop()
+        self.assertEqual(proc.returncode, 0, out[0].decode("utf-8", "replace")[-800:])
+        with open(meta.files[0].local_path(download_dir), "rb") as fh:
+            self.assertEqual(fh.read(), payload)

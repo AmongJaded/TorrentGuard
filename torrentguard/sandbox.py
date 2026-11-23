@@ -24,21 +24,10 @@ def bwrap_available() -> bool:
     return shutil.which("bwrap") is not None
 
 
-def build_bwrap_argv(share_dir: str, repo_dir: str, inner_argv: list[str], *,
-                     rw_dir: str | None = None,
-                     ro_files: list[str] | None = None,
-                     extra_env: dict[str, str] | None = None) -> list[str]:
-    """Build the bubblewrap command line for a read-only shared folder.
-
-    The share is exposed at a fixed path (`SANDBOX_SHARE`) because a bind mount
-    under `/home` or `/tmp` would be shadowed by the private tmpfs mounts below.
-    An optional `rw_dir` (e.g. the app's state folder) is bound read-write so
-    the sandboxed process can publish status; no other writable path exists.
-    """
-    if not os.path.isdir(share_dir):
-        raise ValueError(f"share directory does not exist: {share_dir}")
-    if not os.path.isdir(repo_dir):
-        raise ValueError(f"application directory does not exist: {repo_dir}")
+def _core(inner_argv: list[str], *, ro_dirs: list[str], rw_dirs: list[str],
+          ro_files: list[str], extra_env: dict[str, str] | None) -> list[str]:
+    if not os.path.isdir("/usr"):
+        raise ValueError("no /usr to bind")
     argv = [
         shutil.which("bwrap") or "bwrap",
         "--die-with-parent",
@@ -68,15 +57,13 @@ def build_bwrap_argv(share_dir: str, repo_dir: str, inner_argv: list[str], *,
         "--tmpfs", "/root",
         "--tmpfs", "/var",
         "--tmpfs", "/run",
-        # ... then the only user data visible: shared folder read-only,
-        "--ro-bind", os.path.abspath(share_dir), SANDBOX_SHARE,
-        # application code, read-only,
-        "--ro-bind", os.path.abspath(repo_dir), "/opt/torrentguard",
     ]
-    for path in ro_files or []:
+    for directory, target in ro_dirs:
+        argv += ["--ro-bind", os.path.abspath(directory), target]
+    for path in ro_files:
         argv += ["--ro-bind", os.path.abspath(path), os.path.abspath(path)]
-    if rw_dir:
-        argv += ["--bind", os.path.abspath(rw_dir), os.path.abspath(rw_dir)]
+    for directory in rw_dirs:
+        argv += ["--bind", os.path.abspath(directory), os.path.abspath(directory)]
     argv += [
         "--clearenv",
         "--setenv", "PATH", "/usr/bin:/usr/sbin:/bin",
@@ -89,6 +76,38 @@ def build_bwrap_argv(share_dir: str, repo_dir: str, inner_argv: list[str], *,
     for key, value in (extra_env or {}).items():
         argv += ["--setenv", key, value]
     return argv + list(inner_argv)
+
+
+def build_bwrap_argv(share_dir: str, repo_dir: str, inner_argv: list[str], *,
+                     rw_dir: str | None = None,
+                     ro_files: list[str] | None = None,
+                     extra_env: dict[str, str] | None = None) -> list[str]:
+    """Sandbox for a seeder: share read-only at /share, app code read-only."""
+    if not os.path.isdir(share_dir):
+        raise ValueError(f"share directory does not exist: {share_dir}")
+    if not os.path.isdir(repo_dir):
+        raise ValueError(f"application directory does not exist: {repo_dir}")
+    return _core(
+        inner_argv,
+        ro_dirs=[(share_dir, SANDBOX_SHARE), (repo_dir, "/opt/torrentguard")],
+        rw_dirs=[rw_dir] if rw_dir else [],
+        ro_files=list(ro_files or []),
+        extra_env=extra_env)
+
+
+def build_download_sandbox(download_dir: str, state_dir: str, repo_dir: str,
+                           inner_argv: list[str], *,
+                           ro_files: list[str] | None = None) -> list[str]:
+    """Sandbox for a download: only the target folder and state are writable."""
+    for directory in (download_dir, state_dir, repo_dir):
+        if not os.path.isdir(directory):
+            raise ValueError(f"directory does not exist: {directory}")
+    return _core(
+        inner_argv,
+        ro_dirs=[(repo_dir, "/opt/torrentguard")],
+        rw_dirs=[download_dir, state_dir],
+        ro_files=list(ro_files or []),
+        extra_env=None)
 
 
 def describe(share_dir: str, repo_dir: str) -> dict:

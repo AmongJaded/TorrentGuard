@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import os
+import socket
 import struct
 import sys
 import tempfile
@@ -107,6 +108,72 @@ class Requester:
                 pass
 
 
+class RequesterClient:
+    """Connects *to* a seeder — used to test --listen mode."""
+
+    def __init__(self, meta, port: int) -> None:
+        self.meta = meta
+        self.port = port
+        self.data = bytearray(meta.total_length)
+        self.got = 0
+
+    async def fetch(self, timeout: float = 20) -> None:
+        reader = writer = None
+        for _attempt in range(60):
+            try:
+                reader, writer = await asyncio.open_connection("127.0.0.1",
+                                                               self.port)
+                break
+            except OSError:
+                await asyncio.sleep(0.2)
+        if reader is None:
+            raise RuntimeError("seeder never started listening")
+        try:
+            writer.write(wire.build_handshake(
+                self.meta.info_hash, (b"-RC0001-" + os.urandom(6).hex().encode())[:20]))
+            await writer.drain()
+            await asyncio.wait_for(reader.readexactly(68), timeout=10)
+            writer.write(wire.msg_bitfield(
+                b"\x00" * wire.bitfield_count(self.meta.piece_count)))
+            writer.write(wire.msg_interested())
+            await writer.drain()
+            requested = False
+            deadline = time.monotonic() + timeout
+            while self.got < self.meta.piece_count and time.monotonic() < deadline:
+                length_raw = await asyncio.wait_for(reader.readexactly(4), timeout=15)
+                (length,) = struct.unpack(">I", length_raw)
+                if length == 0:
+                    continue
+                body = await asyncio.wait_for(reader.readexactly(length), timeout=15)
+                msg = wire.decode(length, body)
+                if msg is None:
+                    continue
+                if msg.msg_id == wire.MSG_UNCHOKE and not requested:
+                    requested = True
+                    for index in range(self.meta.piece_count):
+                        writer.write(wire.msg_request(index, 0,
+                                                      self.meta.piece_size(index)))
+                    await writer.drain()
+                elif msg.msg_id == wire.MSG_PIECE:
+                    index, begin, data = wire.parse_piece(msg.payload)
+                    offset = index * self.meta.piece_length + begin
+                    self.data[offset:offset + len(data)] = data
+                    self.got += 1
+        finally:
+            try:
+                writer.close()
+            except Exception:
+                pass
+
+
+def free_port() -> int:
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    return port
+
+
 class TestSeeder(unittest.IsolatedAsyncioTestCase):
     async def test_serves_all_verified_pieces(self):
         meta, payload = make_torrent(4)
@@ -154,6 +221,58 @@ class TestSeeder(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bytes(requester.data), payload)
         self.assertGreater(elapsed, 0.8,
                            "64 KiB/s should take about a second for 128 KiB")
+
+    async def test_listen_mode_serves_inbound_peer(self):
+        meta, payload = make_torrent(4)
+        share = tempfile.mkdtemp(prefix="tg-share-listen-")
+        write_share(meta, payload, share)
+        port = free_port()
+        seeder = Seeder(meta, SeedConfig(share_dir=share, listen_port=port,
+                                         duration=30), log=lambda _m: None)
+        task = asyncio.create_task(seeder.run())
+        client = RequesterClient(meta, port)
+        try:
+            await client.fetch(timeout=20)
+        finally:
+            seeder.stop()
+            await asyncio.wait_for(task, timeout=15)
+        self.assertEqual(bytes(client.data), payload)
+        self.assertGreaterEqual(seeder.stats["inbound"], 1)
+
+    async def test_share_byte_target_stops_the_seeder(self):
+        meta, payload = make_torrent(4)              # 64 KiB
+        share = tempfile.mkdtemp(prefix="tg-share-target-")
+        write_share(meta, payload, share)
+        requester = Requester(meta)
+        await requester.start()
+        seeder = Seeder(meta, SeedConfig(
+            share_dir=share, peer_hints=[("127.0.0.1", requester.port)],
+            share_bytes=32 * 1024, duration=30), log=lambda _m: None)
+        task = asyncio.create_task(seeder.run())
+        try:
+            await asyncio.wait_for(task, timeout=25)
+        finally:
+            if not task.done():
+                seeder.stop()
+                await asyncio.wait_for(task, timeout=10)
+            await requester.stop()
+        self.assertTrue(seeder.stats["target_reached"])
+        self.assertGreaterEqual(seeder.stats["uploaded"], 32 * 1024)
+
+    def test_scheduling_window(self):
+        meta, _payload = make_torrent(2)
+        share = tempfile.mkdtemp(prefix="tg-share-sched-")
+        hour = time.localtime().tm_hour
+        closed = Seeder(meta, SeedConfig(share_dir=share, night=f"{hour}-{hour}"),
+                        log=lambda _m: None)
+        self.assertFalse(closed._allowed_now())
+        opened = Seeder(meta, SeedConfig(
+            share_dir=share, night=f"{hour}-{(hour + 1) % 24}"),
+            log=lambda _m: None)
+        self.assertTrue(opened._allowed_now())
+        desktop = Seeder(meta, SeedConfig(share_dir=share, only_on_ac=True),
+                         log=lambda _m: None)
+        self.assertTrue(desktop._allowed_now())   # no battery on this machine
 
     async def test_no_verified_data_is_refused(self):
         meta, _payload = make_torrent(2)

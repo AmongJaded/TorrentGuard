@@ -391,7 +391,63 @@ window controls were rendered and screenshotted with the headless capture tool:
 
 Full suite after these changes: **168 tests pass**.
 
-## 11. Incident during verification
+## 11. GUI redesign, background jobs, limits and sandboxed transfers
+
+This round replaced the single-download window with a **downloads manager** and
+closed the remaining optional features.
+
+### Main window and file selection
+
+The main window lists downloads (kind, status, %, speed, peers, size, age) with
+a details panel, progress bar, ETA, speed sparkline and a peer table. Adding a
+torrent or magnet opens a **file-selection dialog once**; safe mode pre-ticks
+everything except executables/scripts, and the ticks become an explicit
+`--files 1,3,5` argument for the job. Rendered and screenshotted on the headless
+framebuffer: [main-jobs.png](screenshots/main-jobs.png),
+[file-select.png](screenshots/file-select.png), [settings.png](screenshots/settings.png).
+
+### Background and multiples
+
+Every download/share is a detached `torrentguard` job (JSON record + log under
+`~/.local/state/torrentguard/`). The window can be closed while jobs run, the
+app asks first, jobs keep going, and reopening shows them. Multiple downloads
+run concurrently. `jobs list`, `jobs --all` and `jobs stop <id>` manage them;
+finished records are pruned after an hour.
+
+### Sandboxed downloads (new)
+
+`download --isolated` runs the downloader under bubblewrap with only the
+download folder and the app state writable. Verified by an end-to-end test: a
+local seeder served a 40 KB torrent to the sandboxed CLI and the file matched
+byte for byte (`tests/test_sandbox.py::TestSandboxedDownload`).
+
+### Seeder: listen mode, targets, scheduling, notifications (new)
+
+* `--listen PORT` accepts inbound peers (off by default; the download engine
+  still never listens). Verified by a test where a peer connects *to* the
+  seeder and receives every piece.
+* `--share-bytes` / `--share-ratio` stop the share when reached; the byte-target
+  test asserts the seeder stops itself and uploaded at least the target.
+* `--only-on-ac` and `--night H-H` gate dialling newly discovered peers.
+* `--notify` sends a desktop notification on start/stop/target.
+* `--files` for downloads, `--limit` for uploads, `--max-download` for
+  downloads.
+
+### Suggestions that could not be implemented without more than this box allows
+
+* **Tray icon**: PyGObject/Gtk3 are present but the AppIndicator typelib is not
+  installed, so a real tray icon needs a new dependency. The equivalent
+  behaviour is implemented: closing the window keeps jobs running and notifies,
+  and reopening lists them.
+* **Separate Unix user for uploads**: requires root to create the user and set
+  permissions. The bubblewrap sandbox is the strongest isolation available to a
+  normal user; the README says so explicitly.
+
+Full suite after these changes: **173 tests pass** (seeder serving/limits/
+listen/targets/scheduling, sandbox visibility and sandboxed download, job
+lifecycle, GUI state, CLI `--files`, notifications).
+
+## 12. Incident during verification
 
 While cleaning up the headless test compositor, a pattern-match killed the
 desktop session's own `kwin_wayland`/`Xwayland` instead of only the test ones.

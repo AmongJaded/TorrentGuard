@@ -22,7 +22,7 @@ import subprocess
 import time
 
 __all__ = ["state_dir", "spawn", "list_jobs", "load", "update", "stop",
-           "refresh", "log_path", "new_id"]
+           "refresh", "log_path", "new_id", "remove"]
 
 STATE_DIR = os.path.join(os.path.expanduser("~"), ".local", "state", "torrentguard")
 JOBS_DIR = os.path.join(STATE_DIR, "jobs")
@@ -64,13 +64,15 @@ _new_id = new_id
 
 def spawn(argv: list[str], *, kind: str, label: str,
           status_path: str = "", cwd: str | None = None,
-          job_id: str = "") -> dict:
+          job_id: str = "", extra: dict | None = None,
+          extra_env: dict[str, str] | None = None) -> dict:
     """Start a detached process and record it as a job."""
     _ensure()
     job_id = job_id or new_id(kind, label)
     log = log_path(job_id)
     env = dict(os.environ)
     env["TG_JOB_ID"] = job_id
+    env.update(extra_env or {})
     env.setdefault("PYTHONPATH", os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))))
     with open(log, "ab") as fh:
@@ -83,6 +85,7 @@ def spawn(argv: list[str], *, kind: str, label: str,
         "started": time.time(), "status": "running", "log": log,
         "status_path": status_path, "argv": argv,
     }
+    job.update(extra or {})
     _write(job)
     return job
 
@@ -165,6 +168,14 @@ def list_jobs(active_only: bool = False, keep_finished: float = 3600.0) -> list[
         jobs.append(job)
     jobs.sort(key=lambda j: j.get("started", 0), reverse=True)
     return jobs
+
+
+def remove(job_id: str) -> bool:
+    try:
+        os.unlink(_path(job_id))
+        return True
+    except OSError:
+        return False
 
 
 def stop(job_id: str) -> bool:

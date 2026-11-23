@@ -214,6 +214,11 @@ class Engine:
             "rate": rate,
             "peers": peers_up,
             "choked": sum(1 for p in self.peers.values() if p.choked),
+            "peers_detail": [
+                {"addr": peer.key, "downloaded": peer.downloaded,
+                 "choked": peer.choked, "pending": len(peer.pending)}
+                for peer in list(self.peers.values())[:12]
+            ],
             "peers_known": len(self.candidates),
             "pieces_done": len(self.have),
             "pieces_total": len(self.wanted),

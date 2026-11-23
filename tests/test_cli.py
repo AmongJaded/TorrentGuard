@@ -49,6 +49,14 @@ class TestCli(unittest.TestCase):
         self.assertIn("SAFE MODE", result.stdout)
         self.assertIn("danger=1", result.stdout)
 
+    def test_files_option_selects_exactly(self):
+        result = run_cli("info", self.torrent, "--files", "2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("selected: 1/3", result.stdout)
+        bad = run_cli("info", self.torrent, "--files", "99")
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("out of range", bad.stderr + bad.stdout)
+
     def test_dry_run_does_not_download(self):
         out = os.path.join(self.tmp, "dry")
         result = run_cli("download", self.torrent, "-d", out, "--dry-run")

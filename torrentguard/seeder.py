@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 
 from . import metainfo, tracker, wire
 from .metainfo import MetaInfo, TorrentError
+from .notify import notify
 from .ratelimit import TokenBucket
 from .storage import Storage
 
@@ -62,6 +63,12 @@ class SeedConfig:
     duration: float = 0.0              # 0 = forever (until stopped)
     peer_hints: list[tuple[str, int]] = field(default_factory=list)
     require_all: bool = False          # refuse to start unless fully verified
+    listen_port: int = 0               # 0 = never listen (dial-out only)
+    share_bytes: int = 0               # stop after uploading this much
+    share_ratio: float = 0.0           # stop after uploading N x torrent size
+    only_on_ac: bool = False           # share only while on mains power
+    night: str = ""                    # e.g. "23-7": only share in this window
+    notify: bool = False
     report_interval: float = 5.0
 
 
@@ -73,6 +80,7 @@ class _Peer:
         self.writer: asyncio.StreamWriter | None = None
         self.task: asyncio.Task | None = None
         self.choked = True
+        self.inbound = False
         self.last_tx = time.monotonic()
 
 
@@ -88,6 +96,9 @@ class Seeder:
                              read_only=True)
         self.have: set[int] = set()
         self.bitfield = b""
+        self.target_bytes = int(cfg.share_bytes or 0)
+        if not self.target_bytes and cfg.share_ratio > 0:
+            self.target_bytes = int(cfg.share_ratio * meta.total_length)
         self.limiter = TokenBucket(cfg.upload_limit_bps)
         self._cache: OrderedDict[int, bytes] = OrderedDict()
         self._peers: dict[str, _Peer] = {}
@@ -99,7 +110,9 @@ class Seeder:
         self.stats = {
             "uploaded": 0, "requests": 0, "served": 0, "rejected": 0,
             "peers": 0, "slots": 0, "verified_pieces": 0,
+            "inbound": 0, "target_bytes": 0, "target_reached": False,
         }
+        self.stats["target_bytes"] = self.target_bytes
         self.started_at = time.monotonic()
         self.error = ""
 
@@ -174,23 +187,56 @@ class Seeder:
         peer.last_tx = time.monotonic()
         await peer.writer.drain()
 
-    async def _serve_peer(self, ip: str, port: int) -> None:
-        peer = _Peer(ip, port)
-        self._peers[peer.key] = peer
-        reader = writer = None
+    def _allowed_now(self) -> bool:
+        """Scheduling gate for dialling new peers (AC / night window)."""
+        if self.cfg.only_on_ac:
+            supplies = []
+            try:
+                for name in os.listdir("/sys/class/power_supply"):
+                    path = os.path.join("/sys/class/power_supply", name, "online")
+                    if os.path.exists(path):
+                        with open(path) as fh:
+                            supplies.append(fh.read().strip() == "1")
+            except OSError:
+                supplies = []
+            if supplies and not any(supplies):
+                return False
+        window = self.cfg.night
+        if window:
+            try:
+                start_s, end_s = window.split("-", 1)
+                start_h, end_h = int(start_s), int(end_s)
+                hour = time.localtime().tm_hour
+                if start_h <= end_h:
+                    return start_h <= hour < end_h
+                return hour >= start_h or hour < end_h
+            except (ValueError, TypeError):
+                pass
+        return True
+
+    async def _session(self, peer: _Peer, reader, writer) -> None:
+        """Serve one connected peer (dialled by us or accepted when listening)."""
         try:
-            reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(ip, port), timeout=10)
             peer.writer = writer
-            writer.write(wire.build_handshake(self.meta.info_hash, self.peer_id))
-            await writer.drain()
-            raw = await asyncio.wait_for(reader.readexactly(wire.HANDSHAKE_LEN),
-                                         timeout=10)
-            info_hash, their_id = wire.parse_handshake(raw)
-            if info_hash != self.meta.info_hash:
-                return
-            if their_id == self.peer_id:
-                return
+            if peer.inbound:
+                # the BitTorrent handshake is fixed 68 bytes, not length-prefixed
+                raw = await asyncio.wait_for(
+                    reader.readexactly(wire.HANDSHAKE_LEN), timeout=10)
+                info_hash, their_id = wire.parse_handshake(raw)
+                if info_hash != self.meta.info_hash or their_id == self.peer_id:
+                    return
+                writer.write(wire.build_handshake(self.meta.info_hash,
+                                                  self.peer_id))
+                await writer.drain()
+            else:
+                writer.write(wire.build_handshake(self.meta.info_hash,
+                                                  self.peer_id))
+                await writer.drain()
+                raw = await asyncio.wait_for(reader.readexactly(wire.HANDSHAKE_LEN),
+                                             timeout=10)
+                info_hash, their_id = wire.parse_handshake(raw)
+                if info_hash != self.meta.info_hash or their_id == self.peer_id:
+                    return
             await self._send(peer, wire.msg_bitfield(self.bitfield))
             granted = self._grant_slot(peer.key)
             peer.choked = not granted
@@ -211,16 +257,14 @@ class Seeder:
                 if msg.msg_id == wire.MSG_REQUEST:
                     if peer.choked:
                         self.stats["rejected"] += 1
-                        return                      # requested while choked
+                        return
                     await self._serve_request(peer, msg.payload)
                 elif msg.msg_id == wire.MSG_INTERESTED:
                     if peer.choked and self._grant_slot(peer.key):
                         peer.choked = False
                         await self._send(peer, wire.msg_unchoke())
-                elif msg.msg_id == wire.MSG_CANCEL:
-                    continue
                 elif msg.msg_id == wire.MSG_PIECE:
-                    continue                        # we never ask for data
+                    continue
                 else:
                     continue
         except (asyncio.TimeoutError, asyncio.IncompleteReadError,
@@ -232,11 +276,38 @@ class Seeder:
             self._slots.discard(peer.key)
             self.stats["slots"] = len(self._slots)
             self._peers.pop(peer.key, None)
-            if writer is not None:
-                try:
-                    writer.close()
-                except Exception:
-                    pass
+            try:
+                writer.close()
+            except Exception:
+                pass
+
+    async def _serve_peer(self, ip: str, port: int) -> None:
+        peer = _Peer(ip, port)
+        self._peers[peer.key] = peer
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(ip, port), timeout=10)
+        except (asyncio.TimeoutError, OSError):
+            self._peers.pop(peer.key, None)
+            return
+        await self._session(peer, reader, writer)
+
+    async def _accept(self, reader, writer) -> None:
+        try:
+            host, port = writer.get_extra_info("peername")[:2]
+        except (TypeError, IndexError):
+            host, port = "?", 0
+        peer = _Peer(str(host), int(port or 0))
+        peer.inbound = True
+        self.stats["inbound"] += 1
+        if peer.key in self._peers:
+            try:
+                writer.close()
+            except Exception:
+                pass
+            return
+        self._peers[peer.key] = peer
+        await self._session(peer, reader, writer)
 
     async def _serve_request(self, peer: _Peer, payload: bytes) -> None:
         self.stats["requests"] += 1
@@ -258,6 +329,13 @@ class Seeder:
                                               data[begin:begin + length]))
         self.stats["served"] += 1
         self.stats["uploaded"] += length
+        if (self.target_bytes and not self.stats["target_reached"]
+                and self.stats["uploaded"] >= self.target_bytes):
+            self.stats["target_reached"] = True
+            self.log("share target reached; stopping")
+            if self.cfg.notify:
+                notify("TorrentGuard", f"{self.meta.name}: share target reached")
+            self.stop()
 
     # -- loops -----------------------------------------------------------
     async def _tracker_loop(self) -> None:
@@ -287,6 +365,9 @@ class Seeder:
 
     async def _connector_loop(self) -> None:
         while not self._stop.is_set():
+            if not self._allowed_now():
+                await asyncio.sleep(10)
+                continue
             while self._pending and len(self._peers) < self.cfg.max_peers:
                 ip, port = self._pending.popleft()
                 if (ip, port) in self._seen:
@@ -305,7 +386,17 @@ class Seeder:
             self.log_json(self.info())
             self.log(f"shared {self.stats['uploaded'] / 1024:.1f} KiB in "
                      f"{self.stats['served']} block(s); "
-                     f"{len(self._peers)} peer(s), {len(self._slots)} slot(s)")
+                     f"{len(self._peers)} peer(s), {len(self._slots)} slot(s), "
+                     f"{self.stats['inbound']} inbound")
+            if self.target_bytes and self.stats["uploaded"] >= self.target_bytes:
+                self.stats["target_reached"] = True
+                self.log(f"share target reached "
+                         f"({self.stats['uploaded']} bytes); stopping")
+                if self.cfg.notify:
+                    notify("TorrentGuard",
+                           f"{self.meta.name}: share target reached")
+                self.stop()
+                return
             if self.cfg.duration and time.monotonic() - self.started_at >= self.cfg.duration:
                 self.stop()
                 return
@@ -321,6 +412,17 @@ class Seeder:
 
     async def run(self) -> dict:
         self.prepare()
+        server = None
+        if self.cfg.listen_port:
+            server = await asyncio.start_server(
+                self._accept, "0.0.0.0", self.cfg.listen_port)
+            self.log(f"listening on port {self.cfg.listen_port} for inbound "
+                     f"peers (the download engine still never listens)")
+        if self.cfg.notify:
+            notify("TorrentGuard",
+                   f"sharing {self.meta.name}"
+                   + (f" at {self.cfg.upload_limit_bps // 1024} KiB/s"
+                      if self.cfg.upload_limit_bps else ""))
         tasks = [
             asyncio.create_task(self._tracker_loop(), name="seed-trackers"),
             asyncio.create_task(self._connector_loop(), name="seed-connector"),
@@ -332,6 +434,12 @@ class Seeder:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            if server is not None:
+                server.close()
+                try:
+                    await server.wait_closed()
+                except Exception:
+                    pass
             for peer in list(self._peers.values()):
                 if peer.task is not None:
                     peer.task.cancel()
@@ -355,6 +463,12 @@ async def _run(args: argparse.Namespace) -> int:
         peer_hints=hints,
         announce_port=args.announce_port,
         require_all=not args.allow_partial,
+        listen_port=args.listen,
+        share_bytes=args.share_bytes,
+        share_ratio=args.share_ratio,
+        only_on_ac=args.only_on_ac,
+        night=args.night,
+        notify=args.notify,
     )
     log = (lambda msg: print(f"  {msg}", flush=True)) if not args.quiet else (lambda m: None)
     status_path = args.status_file
@@ -413,6 +527,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--peer", nargs=2, metavar=("IP", "PORT"), default=None)
     parser.add_argument("--allow-partial", action="store_true",
                         help="share even if not every piece verifies")
+    parser.add_argument("--listen", type=int, default=0, metavar="PORT",
+                        help="also accept inbound peers on this port "
+                             "(default 0 = dial-out only, no listening socket)")
+    parser.add_argument("--share-bytes", type=int, default=0,
+                        help="stop after uploading this many bytes")
+    parser.add_argument("--share-ratio", type=float, default=0.0,
+                        help="stop after uploading N times the torrent size")
+    parser.add_argument("--only-on-ac", action="store_true",
+                        help="only dial peers while on mains power")
+    parser.add_argument("--night", default="", metavar="H-H",
+                        help="only share between these hours, e.g. 23-7")
+    parser.add_argument("--notify", action="store_true",
+                        help="desktop notification when starting/stopping")
     parser.add_argument("--status-file", default="",
                         help="write JSON progress here")
     parser.add_argument("--quiet", action="store_true")
