@@ -27,10 +27,15 @@ from urllib.parse import quote_from_bytes, urlparse
 from . import bencode
 
 DEFAULT_ANNOUNCE_PORT = 6881
+# Some trackers silently ignore announces that ask for a large peer list
+# (observed: opentracker drops numwant=100/200 but answers 50/80 instantly),
+# so a modest default and a lower-value retry keep announces working.
+DEFAULT_NUMWANT = 50
 
 __all__ = [
     "TrackerError",
     "DEFAULT_ANNOUNCE_PORT",
+    "DEFAULT_NUMWANT",
     "AnnounceResult",
     "announce",
     "build_query",
@@ -124,7 +129,7 @@ def parse_peers(peers_blob: bytes | list, *, allow_private: bool = False,
 
 def build_query(info_hash: bytes, peer_id: bytes, *, port: int = 0,
                 uploaded: int = 0, downloaded: int = 0, left: int = 0,
-                event: str = "", numwant: int = 80) -> str:
+                event: str = "", numwant: int = DEFAULT_NUMWANT) -> str:
     """Percent-encoded announce query string (no leading '?')."""
     if len(info_hash) != 20:
         raise TrackerError("info hash must be 20 bytes")
@@ -364,24 +369,33 @@ def _udp_announce_sync(url: str, info_hash: bytes, peer_id: bytes, *,
     except OSError as exc:
         raise TrackerError(f"cannot resolve tracker: {exc}") from None
     started = time.monotonic()
+    deadline = started + timeout
     last_error = "no reply"
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         for attempt in range(3):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.3:
+                break
             try:
-                connection_id = _udp_connect(sock, host, port_num, timeout)
+                connection_id = _udp_connect(
+                    sock, host, port_num,
+                    max(1.0, min(5.0, remaining / 2)))
             except TrackerError as exc:
                 last_error = str(exc)
                 continue
             txn = int.from_bytes(os.urandom(4), "big")
+            # trackers that reject a big peer list get a smaller one on retry
+            want = numwant if attempt == 0 else min(numwant, 50)
             request = struct.pack(
                 ">QII20s20sQQQIIIiH",
                 connection_id, UDP_ACTION_ANNOUNCE, txn, info_hash, peer_id,
                 max(0, downloaded), max(0, left), max(0, uploaded),
                 UDP_EVENT.get(event, 0), 0, 0,
-                -1 if numwant < 0 else max(0, min(numwant, MAX_PEERS)),
+                -1 if want < 0 else max(0, min(want, MAX_PEERS)),
                 port & 0xFFFF,
             )
-            sock.settimeout(max(0.8, timeout / 3))
+            remaining = max(0.8, deadline - time.monotonic())
+            sock.settimeout(min(5.0, remaining))
             try:
                 sock.sendto(request, (host, port_num))
                 reply, _ = sock.recvfrom(8192)
@@ -415,20 +429,23 @@ def _udp_announce_sync(url: str, info_hash: bytes, peer_id: bytes, *,
 
 async def announce(url: str, info_hash: bytes, peer_id: bytes, *, port: int = 0,
                    uploaded: int = 0, downloaded: int = 0, left: int = 0,
-                   event: str = "started", numwant: int = 80,
+                   event: str = "started", numwant: int = DEFAULT_NUMWANT,
                    timeout: float = 15.0) -> AnnounceResult:
     """Announce to one tracker. Returns a result; raises TrackerError."""
     scheme = urlparse(url).scheme.lower()
     if scheme == "udp":
-        return await asyncio.to_thread(
+        return await asyncio.wait_for(asyncio.to_thread(
             _udp_announce_sync, url, info_hash, peer_id, port=port,
             uploaded=uploaded, downloaded=downloaded, left=left,
-            event=event, numwant=numwant, timeout=timeout)
+            event=event, numwant=numwant, timeout=timeout),
+            timeout=timeout + 3)
     if scheme in ("http", "https"):
         query = build_query(info_hash, peer_id, port=port, uploaded=uploaded,
                             downloaded=downloaded, left=left, event=event,
                             numwant=numwant)
-        return await asyncio.to_thread(_http_announce_sync, url, query, timeout)
+        return await asyncio.wait_for(
+            asyncio.to_thread(_http_announce_sync, url, query, timeout),
+            timeout=timeout + 3)
     raise TrackerError(f"unsupported tracker scheme {scheme!r}")
 
 

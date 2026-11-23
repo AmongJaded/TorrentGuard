@@ -101,6 +101,9 @@ class MetadataFetcher:
         self.attempted = 0
         self.rejected = 0
         self.tracker_failures: list[str] = []
+        # peers that completed our handshake: they are alive and can be used
+        # as download seeds instead of waiting for the tracker again
+        self.good_peers: list[tuple[str, int]] = []
 
     # -- discovery -------------------------------------------------------
     async def _discover(self) -> list[tuple[str, int]]:
@@ -144,6 +147,8 @@ class MetadataFetcher:
             reserved = raw[20:28]
             if not reserved[EXTENSION_BIT_BYTE] & EXTENSION_BIT_MASK:
                 return _PeerResult(False, reason="peer does not speak BEP 10")
+            if (ip, port) not in self.good_peers:
+                self.good_peers.append((ip, port))
 
             # our extension handshake: we only want ut_metadata
             writer.write(wire.encode(MSG_EXTENDED, b"\x00" + bencode.encode({
@@ -354,6 +359,7 @@ def build_torrent_dict(info_bytes: bytes, info_hash: bytes,
 async def metadata_from_magnet(magnet: MagnetInfo, *, timeout: float = 30.0,
                                peer_hints: list[tuple[str, int]] | None = None,
                                extra_trackers: list[str] | None = None,
+                               peer_sink: list[tuple[str, int]] | None = None,
                                log=None) -> MetaInfo:
     """Resolve a magnet into a full MetaInfo (verified against its info hash).
 
@@ -367,6 +373,10 @@ async def metadata_from_magnet(magnet: MagnetInfo, *, timeout: float = 30.0,
     fetcher = MetadataFetcher(magnet.info_hash, make_peer_id(), magnet.trackers,
                               timeout=timeout, peer_hints=peer_hints, log=log)
     info_bytes = await fetcher.fetch()
+    if peer_sink is not None:
+        for peer in fetcher.good_peers:
+            if peer not in peer_sink:
+                peer_sink.append(peer)
     torrent_bytes = build_torrent_dict(info_bytes, magnet.info_hash, magnet)
     try:
         meta = metainfo.parse_torrent(torrent_bytes,

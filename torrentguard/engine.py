@@ -61,7 +61,7 @@ class EngineConfig:
     request_timeout: float = 45.0
     announce_interval: int = 900
     announce_port: int = 6881     # informational only: nothing listens
-    numwant: int = 100
+    numwant: int = tracker.DEFAULT_NUMWANT
     bind_address: str | None = None      # VPN interface IP; None = default route
     require_vpn: bool = False
     upload_enabled: bool = False         # invariant: must stay False
@@ -508,6 +508,7 @@ class Engine:
     # -- trackers --------------------------------------------------------
     async def _tracker_loop(self) -> None:
         event = "started"
+        fail_streak = 0
         while not (self.done.is_set() or self.stopped.is_set()):
             if self.cfg.require_vpn and self.vpn_check is not None:
                 ok, reason = self.vpn_check()
@@ -523,6 +524,7 @@ class Engine:
             event = ""
             wait = 900.0
             best: list[float] = []
+            any_ok = False
             for res in results:
                 entry = {
                     "url": res.url, "ok": res.ok, "failure": res.failure,
@@ -533,12 +535,20 @@ class Engine:
                 self.tracker_log.append(entry)
                 del self.tracker_log[:-20]
                 if res.ok:
+                    any_ok = True
                     self.add_peer_hints(res.peers)
-                    best.append(min(max(res.interval, 60), 1800))
+                    best.append(min(max(res.interval, 60), 900))
                 else:
                     best.append(300.0)
-            if best:
-                wait = min(best)
+            if any_ok:
+                fail_streak = 0
+                if best:
+                    wait = min(best)
+            else:
+                # A failed announce is usually packet loss or a tracker quirk,
+                # not a dead swarm: retry in seconds, not in five minutes.
+                fail_streak += 1
+                wait = min(300.0, 10.0 * (2 ** min(fail_streak, 5)))
             if self.complete or self.done.is_set():
                 if self.cfg.announce_complete:
                     await tracker.announce_all(

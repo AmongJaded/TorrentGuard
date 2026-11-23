@@ -56,7 +56,8 @@ def human_time(seconds: float | None) -> str:
 
 def load_source(source: str, *, magnet_timeout: float = 30.0,
                 peer_hints: list[tuple[str, int]] | None = None,
-                extra_trackers: list[str] | None = None) -> MetaInfo:
+                extra_trackers: list[str] | None = None,
+                peers_out: list[tuple[str, int]] | None = None) -> MetaInfo:
     source = source.strip().strip("'\"")
     if metainfo.looks_like_magnet(source):
         info = metainfo.parse_magnet(source)
@@ -64,7 +65,7 @@ def load_source(source: str, *, magnet_timeout: float = 30.0,
         try:
             meta = asyncio.run(magnet.metadata_from_magnet(
                 info, timeout=magnet_timeout, peer_hints=peer_hints,
-                extra_trackers=extra_trackers,
+                extra_trackers=extra_trackers, peer_sink=peers_out,
                 log=lambda msg: print(f"    {msg}")))
         except magnet.MagnetError as exc:
             raise TorrentError(str(exc)) from None
@@ -184,8 +185,10 @@ def cmd_download(args: argparse.Namespace) -> int:
         except ValueError:
             print("  --peer PORT must be a number", file=sys.stderr)
             return 1
+    magnet_peers: list[tuple[str, int]] = []
     meta = load_source(args.source, magnet_timeout=args.magnet_timeout,
-                       peer_hints=hints, extra_trackers=args.tracker)
+                       peer_hints=hints, extra_trackers=args.tracker,
+                       peers_out=magnet_peers)
     for extra in (args.tracker or []):
         if extra not in meta.trackers:
             meta.trackers.append(extra)
@@ -260,7 +263,7 @@ def cmd_download(args: argparse.Namespace) -> int:
     )
     store = Storage(meta, download_dir, selection=selection)
     engine = Engine(meta, cfg, store=store, vpn_check=vpn_guard)
-    for host, port in hints:
+    for host, port in hints + magnet_peers:
         engine.add_peer_hint(host, port)
     printer = ProgressPrinter(quiet=args.quiet)
     engine.on_progress = printer

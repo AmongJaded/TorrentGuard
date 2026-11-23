@@ -110,6 +110,7 @@ class AppState:
         self._cancel_requested = False
         self._audit: dict = {}
         self._audit_at = 0.0
+        self._magnet_peers: list[tuple[str, int]] = []
         self.on_change = None
         self.refresh_audit()
 
@@ -181,6 +182,7 @@ class AppState:
             self.rows = []
             self.selection = []
             self.error = ""
+            self._magnet_peers = []
             self.phase = Phase.METADATA
             self.source = path
             self.log(f"magnet {info.info_hash_hex}: fetching metadata from peers")
@@ -217,6 +219,7 @@ class AppState:
             meta = asyncio.run(magnet.metadata_from_magnet(
                 info, timeout=self.settings.magnet_timeout,
                 peer_hints=self.settings.peer_hints or None,
+                peer_sink=self._magnet_peers,
                 log=lambda msg: self.log(msg)))
         except magnet.MagnetError as exc:
             self.error = str(exc)
@@ -396,8 +399,9 @@ class AppState:
             recheck=settings.recheck,
         )
         engine = Engine(self.meta, cfg, store=store, vpn_check=vpn_guard)
-        if settings.peer_hints:
-            engine.add_peer_hints(settings.peer_hints)
+        hints = list(settings.peer_hints or []) + list(self._magnet_peers)
+        if hints:
+            engine.add_peer_hints(hints)
         self.engine = engine
         engine.on_progress = self._on_progress
         snap = await engine.run()
