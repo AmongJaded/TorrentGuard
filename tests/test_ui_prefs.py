@@ -107,7 +107,7 @@ class TestJobsSurviveRestart(unittest.TestCase):
             sandbox_downloads=True, sandbox_uploads=False, notify=False,
             safe_mode=False, scan_after=False, quarantine_caution=True,
             magnet_timeout=77.0, vpn_iface="wg0", require_vpn=True,
-            download_dir="/tmp/somewhere")
+            download_dir="/tmp/somewhere", window_geometry="1200x700+20+30")
         saved = config.save(config.settings_dict(settings))
         self.assertTrue(saved)
         loaded = config.apply_dict(Settings(), config.load())
@@ -115,7 +115,7 @@ class TestJobsSurviveRestart(unittest.TestCase):
                       "sandbox_downloads", "sandbox_uploads", "notify",
                       "safe_mode", "scan_after", "quarantine_caution",
                       "magnet_timeout", "vpn_iface", "require_vpn",
-                      "download_dir"):
+                      "download_dir", "window_geometry"):
             self.assertEqual(getattr(loaded, field, None),
                              getattr(settings, field), field)
 

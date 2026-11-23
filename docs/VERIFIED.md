@@ -604,7 +604,34 @@ kicking at least one peer, with `uploaded == 0` throughout.
 
 Full suite: **203 tests pass**.
 
-## 17. Incident during verification
+## 17. Windows that fit every screen
+
+The main window was hard-coded to `1200x820` with a `960x640` minimum. On the
+1280x800 panel (plus title bar) the bottom was always off-screen, so the user
+had to stretch it every launch; several dialogs also used fixed sizes.
+
+Fix:
+
+* `torrentguard/ui_layout.py` (pure, tested): `fit_window()` clamps a desired
+  size to the screen minus margins, `clamp_geometry()` validates a remembered
+  geometry and keeps it on-screen, `dialog_geometry()` centres a dialog over its
+  parent inside the screen.
+* the main window opens fitted (`1200x740` on 1280x800), uses a computed
+  minimum height, and adapts the job-table row count to the remaining space on
+  every resize (debounced `<Configure>`); its columns are redistributed to the
+  real table width so `Added` never clips, including at 1024x768.
+* the file picker's file column expands/contracts with its table; settings,
+  peers and paste-magnet dialogs are clamped and parent-centred.
+* `Settings.window_geometry` is saved on close and restored only when it fits
+  the current screen (otherwise re-fitted).
+
+Evidence: headless renders at 1280x800 → window `1202x740`, 7 rows, full log;
+at 1024x768 → `976x?`, all columns including `Added`, full details and log;
+file picker `981x621+149+45` and settings `881x621+199+45` stay inside the
+800 px screen. Tests: `tests/test_ui_layout.py` (7 cases) + the full suite,
+**210 tests pass**.
+
+## 18. Incident during verification
 
 While cleaning up the headless test compositor, a pattern-match killed the
 desktop session's own `kwin_wayland`/`Xwayland` instead of only the test ones.

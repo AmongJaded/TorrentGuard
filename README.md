@@ -131,6 +131,13 @@ The main window shows **downloads**, not file lists:
 * **Themes.** Settings → Appearance offers Midnight, Graphite, Nord and
   Daylight; the choice applies instantly and is remembered in
   `~/.config/torrentguard/settings.json` ([light theme](docs/screenshots/main-jobs-light.png)).
+* **It fits the screen.** The window opens at a size the display can actually
+  show (no more 1200x820 on a 1280x800 panel), keeps the job table sized to the
+  remaining space, shrinks table columns so every header stays visible, and
+  clamps every dialog (file picker, settings, peers, magnet) inside the screen.
+  The chosen window geometry is saved on close and restored next time only if
+  it still fits. A `--selftest`/headless render verifies it at 1280x800 and
+  1024x768.
 * **Closing the window does not stop anything.** Downloads and shares are
   detached jobs; the app asks before closing while jobs run, sends a desktop
   notification when one finishes, and reopening TorrentGuard shows them again.
