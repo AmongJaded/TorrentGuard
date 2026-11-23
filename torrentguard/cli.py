@@ -675,7 +675,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                    "sharing will run without isolation"))
     checks.append(("no listener", not netshield.our_listening_sockets(), ""))
     checks.append(("upload", True, "off by default; opt in per torrent "
-                   "('Share after download' or `torrentguard seed`)"))
+                   "(Share in the main window, or `torrentguard seed`)"))
     width = max(len(c[0]) for c in checks)
     for name, ok, detail in checks:
         print(f"  {'OK ' if ok else '!! '} {name:<{width}}  {detail}")
