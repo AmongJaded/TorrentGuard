@@ -576,7 +576,35 @@ The GUI had Stop but no way back, and the user's three downloads were all
 
 Full suite: **198 tests pass**.
 
-## 16. Incident during verification
+## 16. Peer performance churn (fast peers kept, dead ones replaced)
+
+The engine used to keep every connected peer regardless of output. In a swarm
+where most peers choke a non-uploading client, that fills all 80 slots with
+sockets that send nothing and starves the ones that would.
+
+Added a policy loop every 0.5 s:
+
+* per-peer rate from two samples/second; `pipeline_for()` gives fast peers up
+  to 48 outstanding blocks and trims slow ones to 6 (3x in the end game);
+* eviction after a 20 s grace when a peer has no needed pieces, chokes without
+  ever sending, is idle for 35 s, or stays below 8 KiB/s; a sole source of a
+  remaining piece is protected until 4x idle (140 s) and readmitted after 60 s;
+* an early tracker announce when a slot frees or the swarm is empty, debounced
+  to 15 s; candidates that performed well before are dialled first; evicted
+  peers are cooled down for 5 minutes and filtered in both `add_peer_hint()`
+  and `_candidate_ok()`;
+* `snapshot()` exposes `peers_kicked`, `early_announces`, and per-peer
+  `rate`/`idle`; the Peers dialog shows speed and idle time.
+
+Tests (`tests/test_engine.py::TestPeerChurn`): idle peer is evicted; a peer
+with no wanted pieces is evicted; a sole source is protected at 2x idle and
+evicted at 4x; fast peers get a deeper pipeline than slow ones; and an
+integration run with a working seeder plus a choking peer completes while
+kicking at least one peer, with `uploaded == 0` throughout.
+
+Full suite: **203 tests pass**.
+
+## 17. Incident during verification
 
 While cleaning up the headless test compositor, a pattern-match killed the
 desktop session's own `kwin_wayland`/`Xwayland` instead of only the test ones.

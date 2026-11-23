@@ -185,6 +185,33 @@ If you changed nothing else, a download started by an older build won't pick up
 engine fixes mid-flight: stop it and start it again — existing pieces are
 re-verified and kept, so resume is quick.
 
+## Peer performance: keep the fast, replace the dead
+
+Every connection is measured. Two samples a second become a per-peer rate, and
+that rate drives three decisions:
+
+* **Deeper pipelines for fast peers.** The request depth starts at 12 blocks;
+  peers above 64 KiB/s get 16, above 256 KiB/s 24, above 1 MiB/s 40, slow ones
+  are trimmed to 6. The tail multiplies the depth by three.
+* **Eviction of peers that are not helping.** After a 20 s grace period a peer
+  is dropped when it has no pieces we still need, when it choked us and never
+  sent anything, when it has been idle for 35 s, or when it stays below
+  8 KiB/s while idle. A peer that is the *only* source of a remaining piece is
+  protected until 4x that idle time, so rare pieces are not lost to churn.
+* **Finding replacements.** A freed slot wakes the tracker immediately (at most
+  one early announce per 15 s) instead of waiting for the normal interval, and
+  peers that performed well before are dialled first. Evicted peers get a
+  cooldown (5 min; 1 min for a sole source) so they are not reconnected in a
+  loop.
+
+This is what turns "99 peers, 0 bytes" into a searching client: dead and
+choking connections make room for ones that actually send data. The policy is
+deliberately conservative — it never drops a sole source quickly — and all
+thresholds are `EngineConfig` fields (`peer_grace_seconds`, `peer_idle_seconds`,
+`peer_min_kbps`, `peer_bad_cooldown`, `min_pipeline`, `max_pipeline`,
+`peer_churn`). `torrentguard doctor` still reports the same invariants: no
+listening, no upload.
+
 ## What is remembered across restarts
 
 * **Downloads and shares are detached jobs.** Each has a JSON record and a log

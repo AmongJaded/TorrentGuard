@@ -76,6 +76,13 @@ class EngineConfig:
     endgame_after: int = 4               # steal stale jobs when this few remain
     max_total_retries: int = 4
     choke_reap_seconds: float = 120.0   # drop a peer that only ever chokes us
+    peer_churn: bool = True             # evict unproductive peers, find better ones
+    peer_grace_seconds: float = 20.0    # give a new connection time to prove itself
+    peer_idle_seconds: float = 35.0     # no block for this long -> evict
+    peer_min_kbps: float = 8.0          # below this after the grace period -> evict
+    peer_bad_cooldown: float = 300.0    # seconds before reconnecting an evicted peer
+    min_pipeline: int = 4               # request depth floor
+    max_pipeline: int = 48              # request depth ceiling for fast peers
     max_download_bps: int = 0           # 0 = unlimited
 
     def __post_init__(self) -> None:
@@ -157,6 +164,9 @@ class Engine:
             "choked": 0,
             "stalled_steals": 0,
             "resumed_pieces": 0,
+            "peers_kicked": 0,
+            "peers_admitted": 0,
+            "early_announces": 0,
         }
         self._rate_samples: deque[tuple[float, int]] = deque(maxlen=40)
         self._started_at = time.monotonic()
@@ -168,11 +178,23 @@ class Engine:
         self._last_progress = 0.0
         self._peer_hints: list[tuple[str, int]] = []
         self._seen_peer_ids: set[bytes] = set()
+        # peer performance memory: key -> {rate, blocks, last}
+        self._peer_memory: dict[str, dict] = {}
+        # evicted peers are not re-admitted until the cooldown expires
+        self._bad_until: dict[str, float] = {}
+        self._need_peers = asyncio.Event()
+        self._last_forced_announce = 0.0
+        self.churn_log: list[dict] = []
 
     # -- configuration / introspection -----------------------------------
     def add_peer_hint(self, ip: str, port: int) -> None:
         if not 0 < port < 65536 or not ip:
             return
+        key = f"{ip}:{port}"
+        if key in self._bad_until:
+            if time.monotonic() < self._bad_until[key]:
+                return
+            self._bad_until.pop(key, None)
         if (ip, port) not in self.candidates:
             self.candidates[(ip, port)] = PeerInfo(ip=ip, port=port, source="hint")
 
@@ -215,9 +237,12 @@ class Engine:
             "rate": rate,
             "peers": peers_up,
             "choked": sum(1 for p in self.peers.values() if p.choked),
+            "peers_kicked": self.stats["peers_kicked"],
+            "early_announces": self.stats["early_announces"],
             "peers_detail": [
                 {"addr": peer.key, "downloaded": peer.downloaded,
-                 "choked": peer.choked, "pending": len(peer.pending)}
+                 "choked": peer.choked, "pending": len(peer.pending),
+                 "rate": round(peer.rate), "idle": round(now - peer.last_block_at, 1)}
                 for peer in list(self.peers.values())[:12]
             ],
             "peers_known": len(self.candidates),
@@ -406,6 +431,8 @@ class Engine:
         job.in_flight.pop(block, None)
         job.last_activity = time.monotonic()
         self.stats["downloaded"] += len(data)
+        peer.last_block_at = time.monotonic()
+        peer.blocks = getattr(peer, "blocks", 0) + 1
         if len(job.received) >= job.blocks:
             return self._finish_piece(peer, job)
         return False
@@ -438,6 +465,104 @@ class Engine:
         if self.complete and not self.done.is_set():
             self._finished_at = time.monotonic()
             self.done.set()
+
+    def pipeline_for(self, peer: "PeerConn") -> int:
+        """Give fast peers a deeper request pipeline; keep slow ones modest."""
+        depth = self.cfg.pipeline
+        if self._in_endgame():
+            depth *= 3
+        kbps = peer.rate / 1024.0
+        if kbps >= 1024:
+            depth = max(depth, 40)
+        elif kbps >= 256:
+            depth = max(depth, 24)
+        elif kbps >= 64:
+            depth = max(depth, 16)
+        elif 0 < kbps < self.cfg.peer_min_kbps:
+            depth = min(depth, self.cfg.min_pipeline + 2)
+        return max(self.cfg.min_pipeline, min(self.cfg.max_pipeline, depth))
+
+    def note_peer_closed(self, peer: "PeerConn") -> None:
+        if peer.downloaded <= 0:
+            return
+        self._peer_memory[peer.key] = {
+            "rate": peer.rate, "blocks": peer.blocks,
+            "last": time.monotonic(),
+        }
+
+    def _sample_peer_rates(self, now: float) -> None:
+        for peer in self.peers.values():
+            peer.rate_samples.append((now, peer.downloaded))
+            t0, b0 = peer.rate_samples[0]
+            t1, b1 = peer.rate_samples[-1]
+            if t1 - t0 >= 2.0:
+                peer.rate = max(0.0, (b1 - b0) / (t1 - t0))
+
+    def _is_sole_source(self, peer: "PeerConn") -> bool:
+        missing = self.wanted_set - self.have
+        if not missing:
+            return False
+        peers_have: set[int] = set()
+        for other in self.peers.values():
+            if other is peer or other.closed:
+                continue
+            peers_have |= other.have
+        return bool((peer.have & missing) - peers_have)
+
+    def _should_kick(self, peer: "PeerConn", now: float) -> tuple[bool, str]:
+        if not self.cfg.peer_churn or peer.closed:
+            return False, ""
+        age = now - peer.connected_at
+        if age < self.cfg.peer_grace_seconds:
+            return False, ""
+        missing = self.wanted_set - self.have
+        useful = peer.have & missing
+        if not useful:
+            return True, "has no pieces we still need"
+        idle = now - peer.last_block_at
+        sole = self._is_sole_source(peer)
+        if peer.choked and peer.downloaded == 0 and age > self.cfg.choke_reap_seconds:
+            return True, "choked and never sent data"
+        if idle > self.cfg.peer_idle_seconds:
+            limit = self.cfg.peer_idle_seconds * 4 if sole else self.cfg.peer_idle_seconds
+            if idle > limit:
+                return True, f"idle for {idle:.0f}s"
+        if (not sole and peer.rate > 0
+                and peer.rate < self.cfg.peer_min_kbps * 1024
+                and idle > self.cfg.peer_idle_seconds):
+            return True, f"too slow ({peer.rate / 1024:.0f} KiB/s)"
+        return False, ""
+
+    def _kick_peer(self, peer: "PeerConn", reason: str) -> None:
+        if peer.closed or peer.kicked:
+            return
+        peer.kicked = True
+        now = time.monotonic()
+        sole = self._is_sole_source(peer)
+        self._bad_until[peer.key] = now + (
+            60.0 if sole else self.cfg.peer_bad_cooldown)
+        self.stats["peers_kicked"] += 1
+        self.churn_log.append({
+            "peer": peer.key, "reason": reason, "rate": round(peer.rate),
+            "downloaded": peer.downloaded, "at": now,
+        })
+        del self.churn_log[:-50]
+        if peer.task is not None:
+            peer.task.cancel()
+        else:
+            self.forget_peer(peer)
+        self._need_peers.set()
+
+    def _reap_peers(self, now: float) -> None:
+        if not self.cfg.peer_churn:
+            return
+        self._sample_peer_rates(now)
+        for peer in list(self.peers.values()):
+            kick, reason = self._should_kick(peer, now)
+            if kick:
+                self._kick_peer(peer, reason)
+        if len(self.peers) < self.cfg.max_peers and not self.candidates:
+            self._need_peers.set()
 
     def release_peer_jobs(self, peer_key: str) -> None:
         for job in self.jobs.values():
@@ -597,6 +722,7 @@ class Engine:
             if int(now) % 15 == 0:
                 self._save_resume()
             self._reap_idle_choked(now)
+            self._reap_peers(now)
             await asyncio.sleep(self.cfg.report_interval)
 
     # -- trackers --------------------------------------------------------
@@ -653,16 +779,40 @@ class Engine:
                         port=0, uploaded=0, downloaded=self.stats["downloaded"],
                         left=0, event="completed", timeout=8)
                 return
+            stop_task = asyncio.create_task(self.stopped.wait())
+            need_task = asyncio.create_task(self._need_peers.wait())
             try:
-                await asyncio.wait_for(self.stopped.wait(), timeout=wait)
+                await asyncio.wait((stop_task, need_task), timeout=wait,
+                                   return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                stop_task.cancel()
+                need_task.cancel()
+            if self.stopped.is_set():
                 return
-            except asyncio.TimeoutError:
-                pass
+            if need_task.cancelled() is False and need_task.done():
+                self._need_peers.clear()
+                now = time.monotonic()
+                gap = now - self._last_forced_announce
+                if gap < 15.0:
+                    try:
+                        await asyncio.wait_for(self.stopped.wait(),
+                                               timeout=15.0 - gap)
+                    except asyncio.TimeoutError:
+                        pass
+                    if self.stopped.is_set():
+                        return
+                self._last_forced_announce = time.monotonic()
+                self.stats["early_announces"] += 1
             if not self.meta.trackers:
                 return
 
     # -- connections -----------------------------------------------------
     def _candidate_ok(self, info: PeerInfo, now: float) -> bool:
+        key = f"{info.ip}:{info.port}"
+        if key in self._bad_until:
+            if now < self._bad_until[key]:
+                return False
+            self._bad_until.pop(key, None)
         if info.next_try > now:
             return False
         if info.attempts > self.cfg.max_total_retries:
@@ -675,13 +825,17 @@ class Engine:
         while not (self.done.is_set() or self.stopped.is_set()):
             now = time.monotonic()
             if len(self.peers) < self.cfg.max_peers and now - last_spawn >= 0.05:
-                for key in list(self.candidates):
+                eligible = [(key, info) for key, info in self.candidates.items()
+                            if self._candidate_ok(info, now)]
+                # known-good peers first, then peers with fewer failed attempts
+                eligible.sort(key=lambda kv: (
+                    -self._peer_memory.get(kv[0], {}).get("rate", 0.0),
+                    kv[1].attempts))
+                for key, info in eligible:
                     if len(self.peers) >= self.cfg.max_peers:
                         break
-                    info = self.candidates[key]
-                    if not self._candidate_ok(info, now):
+                    if self.candidates.pop(key, None) is None:
                         continue
-                    del self.candidates[key]
                     info.attempts += 1
                     info.next_try = now + min(120, 4 * info.attempts)
                     peer = PeerConn(self, info.ip, info.port, info)
@@ -731,11 +885,17 @@ class PeerConn:
         self.bad = 0
         self.task: asyncio.Task | None = None
         self.downloaded = 0
+        self.rate = 0.0
+        self.blocks = 0
+        self.connected_at = time.monotonic()
+        self.last_block_at = self.connected_at
+        self.rate_samples: deque[tuple[float, int]] = deque(
+            [(self.connected_at, 0)], maxlen=16)
+        self.kicked = False
         self.ignored_requests = 0
         self.unsolicited = 0
         self.last_rx = time.monotonic()
         self.last_tx = time.monotonic()
-        self.connected_at = time.monotonic()
         self._bitfield_seen = False
         self._stop_reason = ""
 
@@ -895,7 +1055,7 @@ class PeerConn:
         if self.choked or self.closed:
             return
         engine = self.engine
-        pipeline = self.cfg.pipeline * 3 if engine._in_endgame() else self.cfg.pipeline
+        pipeline = engine.pipeline_for(self)
         wrote = False
         while len(self.pending) < pipeline and not self.choked:
             request = engine.next_block_for(self)
@@ -927,8 +1087,10 @@ class PeerConn:
             return
         self.closed = True
         self.pending.clear()
+        self.engine.note_peer_closed(self)
         self.engine.forget_peer(self)
-        if (self.info is not None and not self.engine.complete
+        if (not self.kicked and self.info is not None
+                and not self.engine.complete
                 and self.info.attempts <= self.cfg.max_total_retries):
             self.engine.candidates.setdefault(
                 (self.ip, self.port),

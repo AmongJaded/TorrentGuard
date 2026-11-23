@@ -895,16 +895,21 @@ class PeersDialog(tk.Toplevel):
                   style="TLabel").pack(anchor="w", padx=12, pady=(12, 6))
         wrap = ttk.Frame(self, style="Panel.TFrame", padding=8)
         wrap.pack(fill="both", expand=True, padx=12, pady=(0, 12))
-        tree = ttk.Treeview(wrap, columns=("addr", "down", "choked", "pending"),
-                            show="headings")
-        for col, label, width in (("addr", "Peer", 240), ("down", "Received", 110),
-                                  ("choked", "Choking us", 100),
-                                  ("pending", "Requests", 90)):
+        tree = ttk.Treeview(
+            wrap, columns=("addr", "down", "speed", "idle", "choked", "pending"),
+            show="headings")
+        for col, label, width in (("addr", "Peer", 200), ("down", "Received", 100),
+                                  ("speed", "Speed", 100),
+                                  ("idle", "Idle", 70),
+                                  ("choked", "Choking us", 90),
+                                  ("pending", "Requests", 80)):
             tree.heading(col, text=label)
             tree.column(col, width=width, anchor="w")
         for peer in peers:
             tree.insert("", "end", values=(
                 peer.get("addr", "?"), human(peer.get("downloaded", 0)),
+                f"{human(peer.get('rate', 0))}/s",
+                f"{peer.get('idle', 0):g}s",
                 "yes" if peer.get("choked") else "no",
                 peer.get("pending", 0)))
         tree.pack(fill="both", expand=True)

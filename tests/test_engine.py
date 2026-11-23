@@ -1,6 +1,7 @@
 import asyncio
 import os
 import tempfile
+import time
 import unittest
 
 from torrentguard import metainfo, mktorrent, wire
@@ -361,6 +362,97 @@ class TestEndgame(unittest.IsolatedAsyncioTestCase):
             if piece in engine.have:
                 break
         self.assertIn(piece, engine.have)
+
+
+class FakeLivePeer:
+    """Minimal stand-in for policy unit tests (no socket)."""
+
+    def __init__(self, key, have, *, idle=0.0, rate=0.0, choked=False,
+                 downloaded=0, age=100.0):
+        self.key = key
+        self.have = set(have)
+        self.connected_at = time.monotonic() - age
+        self.last_block_at = time.monotonic() - idle
+        self.rate = rate
+        self.choked = choked
+        self.downloaded = downloaded
+        self.pending = {}
+        self.closed = False
+        self.kicked = False
+        self.task = None
+
+
+class TestPeerChurn(unittest.IsolatedAsyncioTestCase):
+    def make_engine(self, **kw):
+        payload = os.urandom(40_000)
+        meta, _ = torrent_with_files([(["f.bin"], payload)],
+                                     piece_length=16384)
+        tmp = tempfile.mkdtemp(prefix="tg-churn-")
+        engine = Engine(meta, EngineConfig(download_dir=tmp,
+                                           report_interval=0.1, **kw))
+        return engine
+
+    def test_idle_peer_is_kicked(self):
+        engine = self.make_engine(peer_grace_seconds=1, peer_idle_seconds=5)
+        peer = FakeLivePeer("1.1.1.1:1", {0, 1}, idle=60, age=100)
+        engine.peers[peer.key] = peer
+        kick, reason = engine._should_kick(peer, time.monotonic())
+        self.assertTrue(kick)
+        self.assertIn("idle", reason)
+
+    def test_useless_peer_is_kicked_immediately(self):
+        engine = self.make_engine(peer_grace_seconds=1, peer_idle_seconds=5)
+        engine.have = {0, 1}
+        peer = FakeLivePeer("1.1.1.1:1", {0, 1}, idle=0, age=100)
+        engine.peers[peer.key] = peer
+        kick, reason = engine._should_kick(peer, time.monotonic())
+        self.assertTrue(kick)
+        self.assertIn("no pieces", reason)
+
+    def test_sole_source_is_protected_until_very_idle(self):
+        engine = self.make_engine(peer_grace_seconds=1, peer_idle_seconds=5)
+        engine.have = {0}
+        sole = FakeLivePeer("1.1.1.1:1", {1}, idle=10, age=100)
+        other = FakeLivePeer("2.2.2.2:2", {2}, idle=1, age=100)
+        engine.peers = {sole.key: sole, other.key: other}
+        kick, _ = engine._should_kick(sole, time.monotonic())
+        self.assertFalse(kick)
+        sole.last_block_at = time.monotonic() - 100
+        kick, reason = engine._should_kick(sole, time.monotonic())
+        self.assertTrue(kick)
+        self.assertIn("idle", reason)
+
+    def test_pipeline_rewards_fast_peers(self):
+        engine = self.make_engine()
+        fast = FakeLivePeer("1.1.1.1:1", {0}, rate=2 * 1024 * 1024)
+        slow = FakeLivePeer("2.2.2.2:2", {0}, rate=4 * 1024)
+        self.assertGreater(engine.pipeline_for(fast), 24)
+        self.assertLessEqual(engine.pipeline_for(slow), 8)
+
+    async def test_idle_peer_is_replaced_by_a_working_one(self):
+        payload = os.urandom(120_000)
+        meta, _ = torrent_with_files([(["f.bin"], payload)],
+                                     piece_length=32768)
+        good = BasePeer(meta, payload, block_delay=0.12)
+        choked = ChokingPeer(meta, payload)
+        await good.start()
+        await choked.start()
+        tmp = tempfile.mkdtemp(prefix="tg-churn-live-")
+        try:
+            engine = Engine(meta, cfg(
+                tmp, max_peers=2, pipeline=4, max_pipeline=12,
+                peer_grace_seconds=0.3, peer_idle_seconds=0.8,
+                choke_reap_seconds=0.5, report_interval=0.05),
+                store=Storage(meta, tmp))
+            engine.add_peer_hint("127.0.0.1", choked.port)
+            engine.add_peer_hint("127.0.0.1", good.port)
+            snap = await asyncio.wait_for(engine.run(), timeout=60)
+            self.assertTrue(snap["complete"])
+            self.assertGreaterEqual(snap["peers_kicked"], 1)
+            self.assertEqual(snap["uploaded"], 0)
+        finally:
+            await good.stop()
+            await choked.stop()
 
 
 class TestWaitForever(unittest.IsolatedAsyncioTestCase):
