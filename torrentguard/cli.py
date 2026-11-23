@@ -21,7 +21,7 @@ import sys
 import time
 from typing import Iterable
 
-from . import guard, magnet, metainfo, mktorrent, netshield, signatures
+from . import guard, magnet, metainfo, mktorrent, netshield, signatures, upload_user
 from .engine import Engine, EngineConfig, EngineError, make_peer_id
 from .metainfo import MetaInfo, TorrentError
 from .signatures import Risk
@@ -527,13 +527,20 @@ def cmd_seed(args: argparse.Namespace) -> int:
 
     if args.detach and not os.environ.get("TG_JOB_ID"):
         from . import jobs as jobs_mod
-        status = args.status_file or os.path.join(
-            jobs_mod.state_dir(), "share-status.json")
+        run_as = args.run_as
+        if run_as is None and not args.no_run_as:
+            info = upload_user.detect()
+            run_as = info["user"] if info["available"] else ""
+        status = args.status_file or upload_user.status_path("seed")
         argv = [sys.executable, "-m", "torrentguard", "seed", torrent,
                 "--share", share, "--slots", str(args.slots),
                 "--limit", str(args.limit), "--duration", str(args.duration),
                 "--announce-port", str(args.announce_port),
-                "--status-file", os.path.abspath(status)]
+                "--status-file", status]
+        if run_as:
+            argv += ["--run-as", run_as]
+        if args.no_run_as:
+            argv.append("--no-run-as")
         if args.listen:
             argv += ["--listen", str(args.listen)]
         if args.share_bytes:
@@ -546,6 +553,10 @@ def cmd_seed(args: argparse.Namespace) -> int:
             argv += ["--night", args.night]
         if args.notify:
             argv.append("--notify")
+        if args.run_as:
+            argv += ["--run-as", args.run_as]
+        if args.no_run_as:
+            argv.append("--no-run-as")
         if args.peer:
             argv += ["--peer", str(args.peer[0]), str(args.peer[1])]
         if args.allow_partial:
@@ -587,6 +598,13 @@ def cmd_seed(args: argparse.Namespace) -> int:
         inner_tail += ["--status-file", os.path.abspath(args.status_file)]
     if args.quiet:
         inner_tail.append("--quiet")
+
+    run_as = args.run_as
+    if run_as is None and not args.no_run_as:
+        info = upload_user.detect()
+        run_as = info["user"] if info["available"] else ""
+    if run_as and not os.environ.get("TG_UPLOAD_ACTIVE"):
+        return _run_as_upload_user(run_as, torrent, share, args)
 
     isolated = args.isolated and not os.environ.get("TG_SANDBOXED")
     if isolated:
@@ -652,6 +670,60 @@ def cmd_jobs(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_as_upload_user(user: str, torrent: str, share: str,
+                        args: argparse.Namespace) -> int:
+    """Launch the seeder as a separate Unix user inside bubblewrap."""
+    from . import jobs
+    from .sandbox import SANDBOX_SHARE, build_bwrap_argv
+    info = upload_user.detect(user)
+    if not info["available"]:
+        print(f"{PROG}: cannot use upload user {user}: {info['reason']}",
+              file=sys.stderr)
+        return 1
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    state = upload_user.state_dir()
+    ok, error = upload_user.prepare_acl([torrent, share, repo], user)
+    if not ok:
+        print(f"{PROG}: cannot grant the upload user read access: {error}",
+              file=sys.stderr)
+        return 1
+    status_path = os.path.abspath(args.status_file) if args.status_file else \
+        os.path.join(state, f"seed-{int(time.time())}.json")
+    if not status_path.startswith(state + os.sep):
+        status_path = os.path.join(state, f"seed-{int(time.time())}.json")
+    tail = [torrent, "--share", SANDBOX_SHARE,
+            "--slots", str(args.slots), "--limit", str(args.limit),
+            "--duration", str(args.duration),
+            "--announce-port", str(args.announce_port),
+            "--status-file", status_path, "--sandboxed",
+            "--share-bytes", str(args.share_bytes),
+            "--share-ratio", str(args.share_ratio)]
+    if args.peer:
+        tail += ["--peer", str(args.peer[0]), str(args.peer[1])]
+    if args.allow_partial:
+        tail.append("--allow-partial")
+    if args.listen:
+        tail += ["--listen", str(args.listen)]
+    if args.only_on_ac:
+        tail.append("--only-on-ac")
+    if args.night:
+        tail += ["--night", args.night]
+    if args.notify:
+        tail.append("--notify")
+    if args.quiet:
+        tail.append("--quiet")
+    inner = ["/usr/bin/python3", "-m", "torrentguard", "seed", *tail]
+    sandbox = build_bwrap_argv(share, repo, inner, rw_dir=state,
+                               ro_files=[torrent],
+                               extra_env={"TG_UPLOAD_ACTIVE": "1"})
+    argv = upload_user.run_as_prefix(user) + sandbox
+    print(f"  upload user: {user} (uid {info['uid']}) — separate UID + "
+          f"read-only sandbox, status {status_path}", file=sys.stderr)
+    os.environ["TG_UPLOAD_ACTIVE"] = "1"
+    os.execvp(argv[0], argv)
+    return 1
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     checks: list[tuple[str, bool, str]] = []
     checks.append(("python", True, sys.version.split()[0]))
@@ -673,6 +745,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     checks.append(("sandbox (sharing)", bwrap_available(),
                    "bubblewrap" if bwrap_available() else "bwrap missing — "
                    "sharing will run without isolation"))
+    upload_info = upload_user.detect()
+    checks.append(("upload user", upload_info["available"],
+                   (f"{upload_info['user']} (uid {upload_info['uid']})"
+                    if upload_info["available"]
+                    else "optional: run tools/install_upload_user.sh with sudo")))
     checks.append(("no listener", not netshield.our_listening_sockets(), ""))
     checks.append(("upload", True, "off by default; opt in per torrent "
                    "(Share in the main window, or `torrentguard seed`)"))
@@ -821,6 +898,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_seed.add_argument("--only-on-ac", action="store_true")
     p_seed.add_argument("--night", default="", metavar="H-H")
     p_seed.add_argument("--notify", action="store_true")
+    p_seed.add_argument("--run-as", default=None, metavar="USER",
+                        help="run the uploader as this Unix user (default: "
+                             "auto-detect tgupload)")
+    p_seed.add_argument("--no-run-as", action="store_true",
+                        help="never switch user; use the plain sandbox")
     p_seed.add_argument("--status-file", default="")
     p_seed.add_argument("--isolated", action="store_true",
                         help="run inside bubblewrap: only the share folder "

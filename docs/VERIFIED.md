@@ -447,7 +447,52 @@ Full suite after these changes: **173 tests pass** (seeder serving/limits/
 listen/targets/scheduling, sandbox visibility and sandboxed download, job
 lifecycle, GUI state, CLI `--files`, notifications).
 
-## 12. Incident during verification
+## 12. Separate uploader user (configured live with the user's sudo password)
+
+Creating a Unix user needs root, which this session does not have without the
+account password. The user opened a Konsole for password entry and typed it
+twice: once for the initial setup and once for a sudoers-ordering fix.
+
+What exists now, verified from the command line:
+
+```
+$ id tgupload
+uid=960(tgupload) gid=958(tgupload) groups=958(tgupload)
+$ sudo -n -u tgupload /usr/bin/python3 -c 'import os;print(os.getuid())'
+960
+$ torrentguard doctor | grep upload
+  OK  upload user        tgupload (uid 960)
+```
+
+End-to-end: the normal seeder command (no flags) auto-detected the user and
+served a test torrent to a peer over loopback:
+
+```
+upload user: tgupload (uid 960) — separate UID + read-only sandbox
+pieces: 4  ok: True  data matches: True
+status: {"share_dir": "/share", "uid": 960, "gid": 958, "verified_pieces": 4, ...}
+```
+
+`share_dir` is `/share` because the process is inside bubblewrap; `uid 960`
+proves the UID switch happened. ACL tests assert `user:<name>:r--` on files and
+`r-x` recursively on directories (`tests/test_upload_user.py`), and that the
+uploader **cannot** read a file outside the share.
+
+Two real problems were found and fixed along the way:
+
+1. **sudoers ordering.** SteamOS ships a later `(ALL) ALL` rule, and sudoers
+   uses the *last* matching rule, so a drop-in `NOPASSWD` rule was silently
+   overridden (`sudo -n` kept asking for a password even though `sudo -l`
+   listed the rule). `tools/fix_upload_sudo.sh` appends the rule at the very end
+   of `/etc/sudoers` (after a backup) and verifies as the desktop user.
+2. **Stale status file.** A detached share pointed at a status file left over
+   from an earlier run, so the job looked finished immediately. Jobs now use a
+   status path both users can reach (the shared state dir when `tgupload`
+   exists), and `jobs.refresh()` ignores a status file older than the job.
+
+Full suite: **181 tests pass**.
+
+## 13. Incident during verification
 
 While cleaning up the headless test compositor, a pattern-match killed the
 desktop session's own `kwin_wayland`/`Xwayland` instead of only the test ones.

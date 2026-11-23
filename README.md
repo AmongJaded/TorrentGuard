@@ -54,6 +54,9 @@ codebase is ~4,000 lines you can read.
   therefore never offers them as a VPN target and never auto-selects them — and
   it does not touch routes, firewall rules or DNS, so your Tailscale setup keeps
   working exactly as before while you download.
+* **Upload isolation is not a VM.** The uploader runs as a separate user inside
+  bubblewrap with ACLs limited to the shared folder. It is a strong boundary for
+  a desktop app, not a hardware-virtualised one.
 * **No upload by default.** The download engine still never uploads. Uploading
   requires you to opt in **per torrent** (Share in the main window, or
   `torrentguard seed`), and that runs a separate, sandboxed seeder that only
@@ -153,7 +156,8 @@ What the seeder does and does not do:
 | Serves | only pieces whose SHA-1 matches the torrent, re-checked from disk before every block |
 | Opens | **no port by default** — it dials peers itself; `--listen PORT` opts into accepting inbound peers |
 | Uploads | only the torrent you named; nothing else is readable by it |
-| Isolation | runs under `bubblewrap` with **only the share folder visible, read-only**, plus the app code and network; the rest of `$HOME` is a private empty tmpfs (`--isolated`, the app default) |
+| Isolation | **two boundaries**: a separate Unix user (`tgupload`, no login shell) **and** `bubblewrap` with only the share folder visible, read-only; the rest of `$HOME` is a private empty tmpfs |
+| Access | POSIX ACLs grant the uploader read/traverse on *that folder, its `.torrent` and the app code only* — not the rest of your files |
 | Limits | `--limit KiB/s`, `--share-bytes`, `--share-ratio`, one slot per peer, 8 peers by default |
 | Scheduling | `--only-on-ac`, `--night 23-7` |
 | Notifications | `notify-send` when a share target or a download job finishes |
@@ -163,11 +167,34 @@ Sandboxed downloads use the same mechanism with the download folder writable:
 `torrentguard download big.torrent --isolated`, or the *Sandbox downloads*
 switch in Settings.
 
-The sandbox is **process isolation for the same user**, not a virtual machine:
-it stops the seeder (or downloader) from touching anything outside the folders
-it is given, but it is not a defence against kernel-level attacks. A stronger
-boundary — running the uploader as a separate Unix user — needs root and is not
-something the app can set up for you.
+### The separate uploader user (one-time sudo step)
+
+Creating a system user needs root, so there is a one-time setup script:
+
+```bash
+sudo bash tools/install_upload_user.sh   # creates tgupload + a narrow sudo rule
+# if `torrentguard doctor` says the rule is overridden (SteamOS sudoers order):
+sudo bash tools/fix_upload_sudo.sh
+```
+
+After that, sharing automatically runs as `tgupload` (uid ~960) inside
+bubblewrap: a different UID *and* a mount namespace. The app detects it
+(`torrentguard doctor` shows `upload user: tgupload (uid 960)`), and Settings →
+Sharing displays it. `--run-as USER` overrides the user, `--no-run-as` forces
+the same-user sandbox.
+
+How the file access works: at share time the app adds POSIX ACLs
+(`u:tgupload:rX`, plus `x` on parent directories so it can traverse but not
+list them) to exactly the shared folder, the `.torrent` file and the app code.
+Nothing else is reachable, and the files themselves are not modified or copied.
+
+**Caveats.** The sudoers rule lets your desktop user run `bwrap`/`python3` as
+`tgupload` without a password — that is a privilege *drop*, not an escalation
+(`tgupload` has no special rights). SteamOS may reset `/etc/sudoers` on a system
+update; `torrentguard doctor` notices and tells you to re-run the fix script.
+The sandbox remains process isolation, not a virtual machine: it stops the
+uploader from touching files outside the share, but it is not a defence against
+kernel-level attacks.
 
 ## Command line
 

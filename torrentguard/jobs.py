@@ -128,6 +128,12 @@ def refresh(job: dict) -> dict:
     if job.get("status") == "running" and not _alive(job.get("pid", 0)):
         job["status"] = "stopped"
     status_path = job.get("status_path") or ""
+    if status_path and os.path.exists(status_path):
+        try:
+            if os.path.getmtime(status_path) < job.get("started", 0) - 2:
+                status_path = ""      # stale file from an earlier run
+        except OSError:
+            status_path = ""
     if status_path:
         try:
             with open(status_path, "r", encoding="utf-8") as fh:

@@ -22,7 +22,7 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 
-from . import jobs, magnet, metainfo, netshield, signatures
+from . import jobs, magnet, metainfo, netshield, signatures, upload_user
 from .metainfo import MetaInfo
 from .signatures import Risk
 
@@ -351,9 +351,12 @@ class AppState:
 
     def share_job(self, job: dict) -> str:
         """Share a finished download (upload only, sandboxed)."""
-        return self.share_paths(job.get("source") or "",
-                                job.get("download_dir")
-                                or self.settings.download_dir)
+        folder = job.get("download_dir") or self.settings.download_dir
+        name = job.get("label") or ""
+        candidate = os.path.join(folder, name) if name else ""
+        if candidate and os.path.isdir(candidate):
+            folder = candidate          # multi-file torrent: share only its folder
+        return self.share_paths(job.get("source") or "", folder)
 
     def share_paths(self, torrent: str, folder: str, *,
                     limit_kbps: float | None = None,
@@ -374,8 +377,10 @@ class AppState:
             argv.append("--notify")
         if self.settings.sandbox_uploads:
             argv.append("--isolated")
+        status = upload_user.status_path("seed")
+        argv += ["--status-file", status]
         env = {"TG_NO_NOTIFY": "1"} if not self.settings.notify else {}
-        share = jobs.spawn(argv, kind="seed",
+        share = jobs.spawn(argv, kind="seed", status_path=status,
                            label=os.path.basename(folder.rstrip("/"))[:60],
                            extra_env=env,
                            extra={"download_dir": folder, "source": source})

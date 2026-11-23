@@ -780,11 +780,21 @@ class SettingsWindow(tk.Toplevel):
             row=5, column=1, sticky="w", padx=8)
         ttk.Label(tab, text="0 = dial-out only, no open port (recommended)",
                   style="PanelMuted.TLabel").grid(row=5, column=2, sticky="w")
+        from . import upload_user
+        info = upload_user.detect()
+        user_note = (f"upload user: {info['user']} (uid {info['uid']}) — "
+                     f"separate UID + bubblewrap"
+                     if info["available"] else
+                     "upload user: not set up (optional; run "
+                     "tools/install_upload_user.sh with sudo)")
+        ttk.Label(tab, text=user_note, style="PanelMuted.TLabel",
+                  wraplength=700).grid(row=6, column=0, columnspan=3,
+                                       sticky="w", pady=(10, 0))
         ttk.Button(tab, text="Start sharing", style="Accent.TButton",
                    command=self._start_sharing).grid(
-            row=6, column=0, columnspan=2, sticky="w", pady=(16, 0))
+            row=7, column=0, columnspan=2, sticky="w", pady=(16, 0))
         self.share_status = ttk.Label(tab, text="", style="PanelMuted.TLabel")
-        self.share_status.grid(row=7, column=0, columnspan=3, sticky="w",
+        self.share_status.grid(row=8, column=0, columnspan=3, sticky="w",
                                pady=(10, 0))
         tab.columnconfigure(1, weight=1)
 
