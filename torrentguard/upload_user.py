@@ -58,12 +58,12 @@ def status_path(tag: str = "seed") -> str:
     desktop user's own state dir."""
     name = f"{tag}-{int(time.time())}-{os.getpid()}.json"
     if detect()["available"]:
+        # the seeder runs as the upload user, so it can write here even though
+        # the desktop user cannot; only require that the directory exists
+        if os.path.isdir(STATE_DIR):
+            return os.path.join(STATE_DIR, name)
         try:
             os.makedirs(STATE_DIR, exist_ok=True)
-            probe = os.path.join(STATE_DIR, f".write-{os.getpid()}")
-            with open(probe, "w") as fh:
-                fh.write("x")
-            os.unlink(probe)
             return os.path.join(STATE_DIR, name)
         except OSError:
             pass
