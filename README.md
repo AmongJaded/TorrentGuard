@@ -131,6 +131,11 @@ The main window shows **downloads**, not file lists:
 * **Themes.** Settings → Appearance offers Midnight, Graphite, Nord and
   Daylight; the choice applies instantly and is remembered in
   `~/.config/torrentguard/settings.json` ([light theme](docs/screenshots/main-jobs-light.png)).
+* **No stale numbers at the finish line.** When a download completes, the job
+  record is rewritten with the final snapshot: 100 %, zero speed/peers, no ETA,
+  the final size and an empty peer list. The UI also ignores live counters for
+  jobs that are not running, so an older finished job displays `— / 0 / size / —`
+  instead of the speed it had a second before completion.
 * **It fits the screen.** The window opens at a size the display can actually
   show (no more 1200x820 on a 1280x800 panel), keeps the job table sized to the
   remaining space with no clipped partial rows, shrinks table columns so every

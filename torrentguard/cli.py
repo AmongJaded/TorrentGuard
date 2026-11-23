@@ -315,6 +315,20 @@ def _run_isolated_download(args: argparse.Namespace) -> int:
     return 1
 
 
+def final_progress_fields(snap: dict, history: list[int]) -> dict:
+    """Job fields written when the engine returns (no stale live numbers)."""
+    history.append(0)
+    del history[:-120]
+    return {
+        "percent": 100.0 if snap.get("complete") else round(snap.get("percent", 0), 1),
+        "rate": 0, "peers": 0, "eta": None,
+        "downloaded": snap.get("downloaded", 0), "uploaded": 0,
+        "size": snap.get("total", 0),
+        "pieces": f"{snap.get('pieces_done', 0)}/{snap.get('pieces_total', 0)}",
+        "peers_detail": [], "rate_history": history,
+    }
+
+
 def _cmd_download(args: argparse.Namespace) -> int:
     hints: list[tuple[str, int]] = []
     if args.peer:
@@ -409,10 +423,10 @@ def _cmd_download(args: argparse.Namespace) -> int:
         engine.add_peer_hint(host, port)
     printer = ProgressPrinter(quiet=args.quiet)
     job_id = os.environ.get("TG_JOB_ID", "")
+    history: list[int] = []
     if job_id:
         from . import jobs as jobs_mod
 
-        history: list[int] = []
         last_write = {"at": 0.0}
 
         def _progress(snap: dict) -> None:
@@ -446,6 +460,10 @@ def _cmd_download(args: argparse.Namespace) -> int:
         print("\n  interrupted")
         return 130
     printer.finish()
+    if job_id:
+        # Final snapshot: without this the job keeps the last pre-completion
+        # rate/peers/percent forever, which the UI then shows as "stuck".
+        jobs_mod.update(job_id, **final_progress_fields(snap, history))
 
     print()
     if snap["error"]:

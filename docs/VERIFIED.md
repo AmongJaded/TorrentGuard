@@ -633,7 +633,34 @@ file picker `981x621+149+45` and settings `881x621+199+45` stay inside the
 800 px screen. Tests: `tests/test_ui_layout.py` (7 cases) + the full suite,
 **210 tests pass**.
 
-## 18. Incident during verification
+## 18. Completed jobs kept "live" numbers
+
+A finished download showed `complete` while the cards stayed at the last
+pre-completion values (`21 MiB/s`, `70 peers`, a stale ETA and 99.9 %). Cause:
+the job record was updated every ~2 s while running, but on completion only
+`status` was written. The last progress tick (taken before the final pieces
+landed) therefore stayed in the record forever.
+
+Fix:
+
+* `cli.final_progress_fields(snap, history)` builds the post-run record:
+  `percent` 100 (or the real percent when incomplete), `rate` 0, `peers` 0,
+  `eta` null, `peers_detail` empty, `size` = the snapshot's wanted total,
+  `downloaded` = final bytes, and a `rate_history` that ends in 0. `_cmd_download`
+  writes it as soon as the engine returns.
+* the GUI treats non-running downloads as static: speed `—`, peers `0` for done
+  (`—` for stopped), ETA `—`, progress 100 % for done; the table shows 100 %
+  and no peer count; for old records with a stale `downloaded`, the completed
+  size is displayed; the Peers dialog says the job is not running.
+
+Verified live: a detached download of a local 60 KB torrent finished with
+`status=done percent=100.0 rate=0 peers=0 size=60000 downloaded=60000
+peers_detail=0 eta=None`, and the completed screenshot shows
+`— / 0 / 6.9 GiB / —` with 100 %. Regression tests:
+`tests/test_cli.py::TestFinalProgress` (complete + partial snapshots).
+Full suite: **212 tests pass**.
+
+## 19. Incident during verification
 
 While cleaning up the headless test compositor, a pattern-match killed the
 desktop session's own `kwin_wayland`/`Xwayland` instead of only the test ones.

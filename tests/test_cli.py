@@ -4,7 +4,7 @@ import sys
 import tempfile
 import unittest
 
-from torrentguard import mktorrent, metainfo
+from torrentguard import cli, mktorrent, metainfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -19,6 +19,28 @@ def run_cli(*args, env_extra=None, stdin=None):
     return subprocess.run([sys.executable, "-m", "torrentguard", *args],
                           capture_output=True, text=True, env=env,
                           timeout=180, input=stdin)
+
+
+class TestFinalProgress(unittest.TestCase):
+    def test_completed_snapshot_clears_live_numbers(self):
+        history = [1000, 2000]
+        fields = cli.final_progress_fields({
+            "complete": True, "percent": 99.9, "downloaded": 60000,
+            "total": 60000, "pieces_done": 4, "pieces_total": 4}, history)
+        self.assertEqual(fields["percent"], 100.0)
+        self.assertEqual(fields["rate"], 0)
+        self.assertEqual(fields["peers"], 0)
+        self.assertIsNone(fields["eta"])
+        self.assertEqual(fields["peers_detail"], [])
+        self.assertEqual(fields["rate_history"][-1], 0)
+        self.assertEqual(fields["downloaded"], 60000)
+
+    def test_incomplete_snapshot_keeps_percent(self):
+        fields = cli.final_progress_fields({
+            "complete": False, "percent": 42.5, "downloaded": 100,
+            "total": 1000, "pieces_done": 1, "pieces_total": 4}, [])
+        self.assertEqual(fields["percent"], 42.5)
+        self.assertEqual(fields["rate"], 0)
 
 
 class TestCli(unittest.TestCase):

@@ -513,12 +513,16 @@ class TorrentGuardGUI:
                     tags=(tag, "odd") if index % 2 else (tag,),
                     values=(glyphs.get(job.get("kind"), job.get("kind", "?")),
                             job.get("label", "?"), shown,
-                            f"{job.get('percent', 0):.1f}%"
+                            f"{100.0 if status == 'done' else job.get('percent', 0):.1f}%"
                             if job.get("kind") == "download" else "-",
                             f"{human(job.get('rate', 0))}/s"
                             if status == "running" else "-",
-                            job.get("peers", "-"),
-                            human(job.get("downloaded", 0)),
+                            (job.get("peers", "-")
+                             if status == "running" else "-"),
+                            human(max(job.get("downloaded", 0),
+                                      job.get("size", 0) or 0)
+                                  if status == "done"
+                                  else job.get("downloaded", 0)),
                             _age(job.get("started", 0))))
             if selected and selected in self._jobs:
                 self.tree.selection_set(selected)
@@ -557,9 +561,15 @@ class TorrentGuardGUI:
         peers = job.get("peers", 0) or 0
         downloaded = job.get("downloaded", 0) or 0
         total = job.get("size") or 0
+        live = status == "running"
+        if not live:
+            rate = 0
+            peers = 0
+        if status == "done" and total:
+            downloaded = max(downloaded, total)
         self.job_title.configure(
             text=f"{job.get('label', '?')}   ·   "
-                 f"{'sharing' if kind == 'seed' and status == 'running' else status}")
+                 f"{'sharing' if kind == 'seed' and status == 'running' else 'complete' if status == 'done' else status}")
         if kind not in ("download", "seed"):
             text = ({"paused": "paused — press Resume (or double-click) "
                                "to continue",
@@ -593,11 +603,14 @@ class TorrentGuardGUI:
                 text = f"{status}: {job.get('error') or 'see the job log'}"
             eta = ("--:--" if not (total and rate)
                    else human_time(max(0, total - downloaded) / rate))
-            self.card_speed[1].configure(text=f"{human(rate)}/s")
-            self.card_peers[1].configure(text=f"{peers}")
+            self.card_speed[1].configure(
+                text=f"{human(rate)}/s" if live else "—")
+            self.card_peers[1].configure(
+                text=f"{peers}" if live else ("0" if status == "done" else "—"))
             self.card_downloaded[1].configure(
                 text=human(downloaded) + (f" / {human(total)}" if total else ""))
-            self.card_eta[1].configure(text=eta)
+            self.card_eta[1].configure(
+                text=eta if live else "—")
             percent = float(job.get("percent", 0) or 0)
             if status == "done":
                 percent = 100.0
@@ -1005,8 +1018,11 @@ class PeersDialog(tk.Toplevel):
         self.configure(bg=BG)
         self.geometry(_dialog_geometry(parent, 780, 420))
         self.minsize(560, 300)
-        peers = job.get("peers_detail") or []
-        ttk.Label(self, text=f"{len(peers)} peer(s) connected",
+        peers = (job.get("peers_detail") or []
+                 if job.get("status") == "running" else [])
+        ttk.Label(self, text=(f"{len(peers)} peer(s) connected"
+                              if job.get("status") == "running"
+                              else "no peers — this job is not running"),
                   style="TLabel").pack(anchor="w", padx=12, pady=(12, 6))
         wrap = ttk.Frame(self, style="Panel.TFrame", padding=8)
         wrap.pack(fill="both", expand=True, padx=12, pady=(0, 12))
