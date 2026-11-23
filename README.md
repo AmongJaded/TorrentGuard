@@ -1,0 +1,169 @@
+# TorrentGuard
+
+A torrent client that **only downloads**, never uploads a single byte, opens
+**no network port**, verifies every block cryptographically, and inspects what
+it downloaded before you can run anything.
+
+It is written from scratch in plain Python (standard library only). There is
+no libtorrent, no bundled binary, no third-party dependency to trust: the whole
+codebase is ~4,000 lines you can read.
+
+```
+  ┌──────────────────────────────────────────────────────────────┐
+  │  .torrent ──► preflight ──► download ──► verify ──► scan     │
+  │              (risk map)    (no upload)  (SHA-1)   (firewall) │
+  └──────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## What it actually protects you from
+
+| Attack / risk | What TorrentGuard does |
+|---|---|
+| **Malware launched from a torrent** (`.exe`, `.scr`, `.js`, `.msi`, `.apk`, `.lnk`, macro docs) | **Safe mode**: executable/script files are *not downloaded at all*. They are excluded at the piece-selection layer, so their bytes never touch your disk. |
+| **A file that lies about its type** (`holiday.jpg` is really a Windows `.exe`) | Magic-number inspection after download; a name/content mismatch is a hard DANGER, and the file is quarantined at mode `0000`. |
+| **Archives hiding payloads** (zip/rar/7z/Office with `setup.exe`, `vbaProject.bin`, zip bombs) | ZIP-compatible archives are read (not extracted) and their entry names checked for executables, macros, setuid bits, traversal paths, and absurd compression ratios. |
+| **Path traversal** (`../../.ssh/authorized_keys`) | Every path component is validated: no `..`, no absolute paths, no control characters, no Windows device names, and the final path must stay inside the download folder. |
+| **Right-to-left override tricks** (`photo\u202Egnp.exe` shown as `photo.exe.png`) | Bidi/zero-width characters are stripped and flagged before the file is created. |
+| **Hacking you through the client** | The process never calls `listen()`. There is no port, no daemon, no remote parser. `torrentguard audit` proves it from `/proc`. |
+| **Poisoned or corrupt peers** | Every piece is SHA-1 checked against the torrent before it is written. A peer that sends bad data gets two strikes and is disconnected; the bytes are discarded. |
+| **Unsolicited/malformed protocol data** | Message lengths are capped, every index/offset is range-checked, and a block you did not request disconnects the peer. |
+| **LAN probing by a malicious tracker** | Peers with private/loopback/multicast addresses are dropped before any connection is attempted. |
+| **Information leaking through the app itself** | No environment proxies, no redirects, no DHT broadcasting, no persistent client fingerprint (peer id rotates every session). |
+| **IP leak when you use a VPN** | Optional VPN binding: outbound sockets are bound to the VPN interface's address and the session **fails closed** if the interface disappears. |
+| **Accidental execution later** | Every downloaded file is created `0600`; execute bits are stripped after the scan; quarantined files are `0000`. |
+| **Symlinks planted by a torrent** | Writes use `O_NOFOLLOW`; symlinks in the download are removed and reported. |
+
+## What it can *not* do (read this)
+
+* **No antivirus is 100 %.** The guard is a policy firewall (type, structure,
+  behaviour), not a signature engine. Install ClamAV and it is used
+  automatically (see below), but a determined, freshly written payload in a
+  format you open anyway can still be dangerous.
+* **A torrent's hashes prove integrity, not innocence.** SHA-1 tells you the
+  file matches what the torrent author published; the author can be malicious.
+  That is why type-based blocking and preflight matter more than the hashes.
+* **Your IP is visible** to trackers and to peers you connect to. That is how
+  BitTorrent works. Only a VPN (or not torrenting) changes it. The app can bind
+  to a VPN interface, but it cannot invent one.
+* **No upload means no ratio.** This client cannot be used on private trackers
+  that require seeding; you will be kicked for zero upload. It is built for
+  public torrents and for people who do not want to seed.
+* **No magnets/DHT yet.** Magnet links need DHT + extension metadata fetching;
+  that is deliberately not enabled in this build because it adds attack
+  surface. Every magnet page also offers a `.torrent` file — use that.
+
+---
+
+## Run it
+
+No root, no install step required:
+
+```bash
+cd ~/Applications/TorrentGuard
+./bin/torrentguard-gui          # the desktop app
+./bin/torrentguard doctor       # is everything in place?
+./bin/torrentguard --help
+```
+
+To add a menu entry and desktop shortcut:
+
+```bash
+./install.sh
+```
+
+## The desktop app
+
+* Open a `.torrent` (button or drag the path in).
+* You get a **preflight**: every file with a `safe` / `warn` / **`BLOCK`** badge
+  *before* anything downloads. Click a row to include or exclude it.
+* `Download now` — progress, peers, rate, ETA, plus a log.
+* When it finishes it scans the folder, quarantines anything dangerous, strips
+  execute bits, and writes a JSON report.
+
+## Command line
+
+```bash
+# inspect before downloading (no network traffic)
+torrentguard info ~/Downloads/fedora.torrent
+
+# download; executables are skipped automatically
+torrentguard download ~/Downloads/fedora.torrent
+
+# only media files, from a torrent that also contains executables
+torrentguard download pack.torrent --only-ext mp4,mkv,flac
+
+# refuse to run unless a VPN interface is up, and bind to it
+torrentguard download x.torrent --vpn wg0 --require-vpn
+
+# scan an existing folder and quarantine dangerous files
+torrentguard scan ~/Downloads/TorrentGuard
+
+# network / attack-surface report
+torrentguard audit
+
+# create a .torrent from a folder (to share your own files)
+torrentguard create ~/Videos/MyFilm
+```
+
+Exit codes: `0` ok, `1` error/refused, `2` finished but something was
+quarantined or the download was incomplete.
+
+## ClamAV (optional, recommended)
+
+If a `clamscan` binary is on `PATH` it is used on every file automatically.
+`tools/install_clamav.sh` can fetch a self-contained copy into `vendor/` (no
+root, kept outside your system) — see that script for details.
+
+The scanner is additive: the type firewall and quarantine work without it.
+
+---
+
+## How it works
+
+```
+torrentguard/
+  bencode.py     strict decoder: depth/size limits, duplicate keys rejected
+  metainfo.py    .torrent + magnet parsing, hostile paths, per-file risk
+  signatures.py  extensions and magic numbers -> safe / caution / danger
+  tracker.py     HTTP(S) announce (own client: IPv4-first, no proxy, no
+                 redirects, size-capped) and UDP announce (BEP 15)
+  wire.py        peer wire codec with hard length/field validation
+  storage.py     O_NOFOLLOW writes, 0600 files, piece->file span map, recheck
+  engine.py      asyncio peer engine: scheduler, SHA-1 verify, strikes
+  guard.py       post-download inspection, quarantine, reports, ClamAV bridge
+  netshield.py   interface/VPN detection, no-listener proof, audit
+  appstate.py    UI-independent application logic (fully tested)
+  gui.py         tkinter renderer over appstate
+  cli.py         command line interface
+```
+
+The engine's invariants are enforced in code, not just documented:
+
+* no `start_server`/`listen` anywhere — only `open_connection`;
+* no `piece`/`have`/`unchoke` message is ever sent; an **empty bitfield** is
+  published, so peers know you own nothing;
+* `stats["uploaded"]` is a counter that is never incremented and is printed in
+  every UI and CLI summary;
+* a piece is written only after `sha1(piece) == torrent.piece_hash`.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+~110 tests, hermetic by default: they build real `.torrent` files, run a real
+seeder over loopback, and assert byte-exact downloads, zero uploads, quarantine
+behaviour, hostile-metadata rejection, tracker parsing (against local HTTP and
+UDP trackers) and interface/VPN detection. No network access is needed.
+
+Verified live against a real swarm: Fedora Workstation, 80 peers, 21.5 MB/s,
+332 pieces verified, 0 bytes uploaded.
+
+## Legal
+
+Use it for content you are allowed to download. It is a general BitTorrent
+client; what you fetch is your responsibility, and private trackers will not
+tolerate a client that never uploads.

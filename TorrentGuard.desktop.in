@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=TorrentGuard
+GenericName=Torrent Downloader
+Comment=Download-only torrent client with a malware firewall and no open ports
+Exec=@ROOT@/bin/torrentguard-gui %f
+TryExec=@ROOT@/bin/torrentguard-gui
+Icon=@ROOT@/assets/torrentguard.png
+Terminal=false
+Categories=Network;P2P;FileTransfer;Security;
+Keywords=torrent;download;bittorrent;magnet;security;
+MimeType=application/x-bittorrent;
+StartupNotify=true
+StartupWMClass=TorrentGuard
