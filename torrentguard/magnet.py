@@ -84,7 +84,7 @@ class MetadataFetcher:
     """Fetch and verify a torrent's `info` dict from peers."""
 
     def __init__(self, info_hash: bytes, peer_id: bytes, trackers: list[str], *,
-                 timeout: float = 30.0, max_peers: int = 12,
+                 timeout: float = 30.0, max_peers: int = 40,
                  connect_timeout: float = 8.0,
                  peer_hints: list[tuple[str, int]] | None = None,
                  log=None) -> None:
@@ -264,46 +264,72 @@ class MetadataFetcher:
 
     # -- orchestration ---------------------------------------------------
     async def fetch(self) -> bytes:
-        peers = await self._discover()
-        if not peers:
-            tried = (", ".join(t[:70] for t in self.trackers)
-                     or "this magnet carries no tracker at all")
-            detail = ""
-            if self.tracker_failures:
-                detail = " Failures: " + "; ".join(self.tracker_failures[:3])
-            raise MagnetError(
-                f"no peers found for this magnet. Trackers tried: {tried}.{detail}\n"
-                "Add another tracker, e.g. "
-                "torrentguard download '<magnet>' --tracker "
-                "udp://tracker.opentrackr.org:1337/announce\n"
-                "or use the site's .torrent file. (DHT is deliberately "
-                "disabled in this client.)")
-        self.log(f"asking {len(peers)} peer(s) for the torrent metadata")
-        tasks = [asyncio.create_task(self._from_peer(ip, port)) for ip, port in peers]
-        self.attempted = len(tasks)
-        try:
-            pending = set(tasks)
-            while pending:
-                done, pending = await asyncio.wait(
-                    pending, return_when=asyncio.FIRST_COMPLETED,
-                    timeout=max(1.0, self.timeout))
-                for task in done:
-                    result = task.result()
-                    if result.ok and result.info:
-                        self.log("metadata received and verified against the "
-                                 "magnet info hash")
-                        return result.info
-                    if result.reason and result.reason not in ("TimeoutError",):
-                        self.log(f"peer refused: {result.reason}")
-                if not done:
-                    break
-            raise MagnetError(
-                f"no peer supplied valid metadata ({self.attempted} tried, "
-                f"{self.rejected} refused)")
-        finally:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+        """Ask peers for the metadata, in up to two discovery rounds.
+
+        Swarms return lots of stale/NAT'd addresses: a single batch of 12 can
+        be entirely dead even when the tracker reports thousands of seeders.
+        Each round re-announces (fresh addresses) and tries a wider batch,
+        never repeating a peer already contacted.
+        """
+        self._tried: set[tuple[str, int]] = set()
+        announced = False
+        last_error = "no peer supplied valid metadata"
+        for round_no in range(2):
+            peers = await self._discover()
+            announced = True
+            fresh = [p for p in peers if p not in self._tried]
+            if not fresh:
+                if round_no == 0:
+                    tried = (", ".join(t[:70] for t in self.trackers)
+                             or "this magnet carries no tracker at all")
+                    detail = ""
+                    if self.tracker_failures:
+                        detail = " Failures: " + "; ".join(self.tracker_failures[:3])
+                    raise MagnetError(
+                        f"no peers found for this magnet. Trackers tried: {tried}.{detail}\n"
+                        "Add another tracker, e.g. torrentguard download '<magnet>' "
+                        "--tracker udp://tracker.opentrackr.org:1337/announce\n"
+                        "or use the site's .torrent file. (DHT is deliberately "
+                        "disabled in this client.)")
+                break
+            batch = fresh[:self.max_peers]
+            self._tried.update(batch)
+            self.attempted = len(self._tried)
+            self.log(f"round {round_no + 1}: asking {len(batch)} peer(s) "
+                     f"for the torrent metadata ({len(self._tried)} tried so far)")
+            tasks = [asyncio.create_task(self._from_peer(ip, port))
+                     for ip, port in batch]
+            per_round = max(8.0, min(self.timeout / 2, 20.0))
+            deadline = time.monotonic() + per_round
+            pending: set[asyncio.Task] = set(tasks)
+            try:
+                while pending and time.monotonic() < deadline:
+                    wait_for = max(0.5, deadline - time.monotonic())
+                    done, pending = await asyncio.wait(
+                        pending, return_when=asyncio.FIRST_COMPLETED,
+                        timeout=wait_for)
+                    for task in done:
+                        try:
+                            result = task.result()
+                        except Exception as exc:          # noqa: BLE001
+                            result = _PeerResult(False, reason=type(exc).__name__)
+                        if result.ok and result.info:
+                            self.log("metadata received and verified against "
+                                     "the magnet info hash")
+                            return result.info
+                        if result.reason:
+                            last_error = result.reason
+                            if result.reason not in ("TimeoutError",):
+                                self.log(f"peer refused: {result.reason}")
+                if pending:
+                    last_error = "peer(s) timed out"
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+        raise MagnetError(
+            f"no peer supplied valid metadata ({self.attempted} tried, "
+            f"{self.rejected} refused; last: {last_error})")
 
 
 def build_torrent_dict(info_bytes: bytes, info_hash: bytes,
