@@ -64,18 +64,19 @@ class TorrentGuardGUI:
             self._scale = 1.0
         saved = clamp_geometry(self.state.settings.window_geometry,
                                self._screen_w, self._screen_h,
-                               margin_height=60)
+                               margin_height=80)
         if saved:
             root.geometry(saved)
         else:
             width, height = fit_window(int(1200 * self._scale),
                                        int(820 * self._scale),
                                        self._screen_w, self._screen_h,
-                                       margin_height=60)
+                                       margin_height=80)
             root.geometry(center_geometry(width, height,
                                           self._screen_w, self._screen_h))
         root.minsize(min(900, self._screen_w - 48), 520)
         self._layout_after = None
+        self._layout_settle = 0
         self._last_size = (0, 0)
         self.state.on_change = self._schedule
         self._dirty = True
@@ -241,7 +242,7 @@ class TorrentGuardGUI:
         self.tree.tag_configure("odd", background=_mix(PANEL, PANEL_ALT, 0.45))
         scroll = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
-        self.tree.pack(side="left", fill="both", expand=True)
+        self.tree.pack(side="left", fill="x")
         scroll.pack(side="right", fill="y")
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self._select_changed())
         self.tree.bind("<Double-1>", lambda _e: self._resume_selected())
@@ -362,6 +363,7 @@ class TorrentGuardGUI:
         if size == self._last_size:
             return
         self._last_size = size
+        self._layout_settle = 0
         if self._layout_after is not None:
             try:
                 self.root.after_cancel(self._layout_after)
@@ -381,13 +383,16 @@ class TorrentGuardGUI:
                 "Treeview", "rowheight") or 27))
         except (tk.TclError, ValueError):
             row_height = 27
-        # everything except the table itself (header text, details, log)
-        other = self.outer.winfo_reqheight() - self.tree.winfo_reqheight()
-        available = height - other - 26
-        rows = max(3, min(15, int(available // (row_height + 1)) - 1))
-        if rows != int(self.tree.cget("height")):
+        # calibrated chrome budget: header, badges, toolbar, details and log
+        chrome = int(560 * self._scale)
+        rows = max(3, min(12, int((height - chrome) / (row_height + 1))))
+        old_rows = int(self.tree.cget("height"))
+        if rows != old_rows:
             self.tree.configure(height=rows)
-        minimum = min(other + 2 * (row_height + 1) + 26,
+            if self._layout_settle < 3:
+                self._layout_settle += 1
+                self.root.after(40, self._layout_rows)
+        minimum = min(chrome + 3 * (row_height + 1),
                       self._screen_h - 70)
         self.root.minsize(min(900, self._screen_w - 48), max(480, minimum))
         self._fit_columns()
@@ -911,7 +916,7 @@ class FileSelectDialog(tk.Toplevel):
                              anchor="center" if col != "file" else "w")
         scroll = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
-        self.tree.pack(side="left", fill="both", expand=True)
+        self.tree.pack(side="left", fill="x")
         scroll.pack(side="right", fill="y")
         self.tree.tag_configure("danger", foreground=BAD)
         self.tree.tag_configure("caution", foreground=WARN)

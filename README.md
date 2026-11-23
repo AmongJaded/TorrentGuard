@@ -133,7 +133,8 @@ The main window shows **downloads**, not file lists:
   `~/.config/torrentguard/settings.json` ([light theme](docs/screenshots/main-jobs-light.png)).
 * **It fits the screen.** The window opens at a size the display can actually
   show (no more 1200x820 on a 1280x800 panel), keeps the job table sized to the
-  remaining space, shrinks table columns so every header stays visible, and
+  remaining space with no clipped partial rows, shrinks table columns so every
+  header stays visible, and
   clamps every dialog (file picker, settings, peers, magnet) inside the screen.
   The chosen window geometry is saved on close and restored next time only if
   it still fits. A `--selftest`/headless render verifies it at 1280x800 and
