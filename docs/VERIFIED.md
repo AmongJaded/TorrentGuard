@@ -813,7 +813,7 @@ byte is still scanned); a 200 GB folder takes hours; no antivirus is 100%.
 * **Scan CPU control**: `scan_workers` (0 = automatic) and `scan_adaptive` are
   in Settings → Downloads and in the CLI: `--workers N` / `--no-adaptive`.
   Automatic is a quarter of the cores (4 on this 16-core machine), halves under
-  moderate load, and drops to **1 worker when load ≥ 55 % of cores**. The
+  moderate load, and drops to **1 worker when load ≥ 45 % of cores**. The
   setting covers live, final, manual scans and post-download scans. A manual
   count overrides the load heuristic.
 * **UI polish without behaviour changes**: outer icon corners are now genuinely

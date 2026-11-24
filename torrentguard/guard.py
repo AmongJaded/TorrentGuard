@@ -95,9 +95,9 @@ class Policy:
         except OSError:
             return quarter
         # Playing a game / rendering: leave the machine alone.
-        if load >= cpus * 0.55:
+        if load >= cpus * 0.45:
             return 1
-        if load >= cpus * 0.25:
+        if load >= cpus * 0.20:
             return max(1, quarter // 2)
         return quarter
 
