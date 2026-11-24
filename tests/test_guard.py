@@ -160,12 +160,94 @@ class TestClamAV(unittest.TestCase):
         self.assertEqual(v.risk, int(Risk.DANGER))
         self.assertTrue(any("disguised" in r for r in v.reasons))
 
+    def test_keygen_signature_is_advisory_not_malware(self):
+        exe = os.path.join(self.tmp, "keygen.exe")
+        write(exe, b"MZ" + b"\x00" * 500)
+        v = scan_file(exe, "keygen.exe", Policy(),
+                      clamav_note="infected: PUA.Win.Keygen-123")
+        self.assertEqual(v.risk, int(Risk.SAFE))
+        self.assertTrue(v.advisory)
+        self.assertTrue(v.type_warning)
+        self.assertTrue(any("advisory" in r.lower() for r in v.reasons))
+
+    def test_hacktool_is_advisory_but_trojan_is_malware(self):
+        exe = os.path.join(self.tmp, "tool.exe")
+        write(exe, b"MZ" + b"\x00" * 500)
+        tool = scan_file(exe, "tool.exe", Policy(),
+                         clamav_note="infected: HackTool.Keygen")
+        self.assertTrue(tool.advisory)
+        self.assertNotEqual(tool.risk, int(Risk.DANGER))
+        trojan = scan_file(exe, "tool.exe", Policy(),
+                           clamav_note="infected: Win.Trojan.Agent-1")
+        self.assertFalse(trojan.advisory)
+        self.assertEqual(trojan.risk, int(Risk.DANGER))
+
+    def test_skipped_file_is_not_marked_clean(self):
+        exe = os.path.join(self.tmp, "big.exe")
+        write(exe, b"MZ" + b"\x00" * 500)
+        v = scan_file(exe, "big.exe", Policy(),
+                      clamav_note="skipped: MaxFileSize")
+        self.assertNotEqual(v.risk, int(Risk.SAFE))
+        self.assertTrue(any("did not inspect" in r for r in v.reasons))
+
+    def test_full_scan_is_default_and_worker_count_is_a_quarter(self):
+        self.assertEqual(Policy().clamav_max_file_mb, 0)
+        from unittest import mock
+        with mock.patch.object(guard.os, "cpu_count", return_value=16):
+            self.assertEqual(Policy().effective_workers(), 4)
+        self.assertEqual(Policy(scan_workers=2).effective_workers(), 2)
+
     def test_clean_result(self):
         clean = os.path.join(self.tmp, "cleanclam")
         write(clean, b"#!/bin/sh\nexit 0\n", 0o755)
         v = scan_file(self.target, "suspect.txt", Policy(), clamscan=clean)
         self.assertEqual(v.clamav, "clean")
         self.assertEqual(v.risk, int(Risk.SAFE))
+
+
+class TestChunkedScan(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="tg-chunk-")
+        self.fake = os.path.join(self.tmp, "fakeclamscan")
+        write(self.fake, b"""#!/bin/sh
+for a in "$@"; do
+  [ -f "$a" ] || continue
+  if grep -q TGCHUNKMARKER "$a"; then
+    echo "$a: Fake.Marker FOUND"
+    exit 1
+  fi
+done
+exit 0
+""", 0o755)
+
+    def test_marker_at_chunk_boundary_is_found(self):
+        path = os.path.join(self.tmp, "big.bin")
+        chunk = 512 * 1024
+        with open(path, "wb") as fh:
+            fh.write(b"\0" * (chunk - 4))
+            fh.write(b"TGCHUNKMARKER")
+            fh.truncate(3 * 1024 * 1024)
+        note = guard._scan_chunked(path, self.fake, 30, 0, 1,
+                                   chunk_bytes=chunk, overlap=64 * 1024)
+        self.assertTrue(note.startswith("infected"), note)
+
+    def test_clean_large_file_is_fully_scanned(self):
+        path = os.path.join(self.tmp, "clean.bin")
+        with open(path, "wb") as fh:
+            fh.write(b"\0" * (3 * 1024 * 1024))
+        note = guard._scan_chunked(path, self.fake, 30, 0, 1,
+                                   chunk_bytes=512 * 1024,
+                                   overlap=64 * 1024)
+        self.assertEqual(note, "clean (chunked)")
+
+    def test_clamav_scan_files_routes_huge_files_to_chunks(self):
+        path = os.path.join(self.tmp, "huge.bin")
+        with open(path, "wb") as fh:
+            fh.write(b"\0" * (2 * 1024 * 1024))
+        with mock.patch.object(guard, "CLAMAV_MAX_BYTES", 1024 * 1024):
+            results = guard.clamav_scan_files([path], self.fake, 30,
+                                              workers=1)
+        self.assertTrue(results[os.path.abspath(path)].startswith("clean"))
 
 
 class TestRealClamAV(unittest.TestCase):
@@ -233,7 +315,9 @@ class TestScanDownload(unittest.TestCase):
             progress=lambda done, total, verdict: calls.append(
                 (done, total, verdict.relpath)))
         total = len(report.verdicts)
-        self.assertEqual([c[0] for c in calls], list(range(1, total + 1)))
+        # first callback is the content-scan phase (done=0); then every file
+        done_values = [c[0] for c in calls if c[0] > 0]
+        self.assertEqual(done_values, list(range(1, total + 1)))
         self.assertEqual({c[1] for c in calls}, {total})
 
     def test_incremental_scan_reuses_unchanged_files(self):

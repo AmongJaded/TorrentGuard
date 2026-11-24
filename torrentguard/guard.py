@@ -28,6 +28,10 @@ import subprocess
 import time
 import zipfile
 from dataclasses import dataclass, field, asdict
+
+CLAMAV_MAX_BYTES = (2 ** 31) - 1       # ClamAV's per-file hard limit
+CHUNK_BYTES = 1536 * 1024 * 1024       # 1.5 GiB chunks for huge files
+CHUNK_OVERLAP = 64 * 1024 * 1024       # every boundary byte is in two chunks
 from typing import Iterable
 
 from . import signatures
@@ -60,13 +64,28 @@ class Policy:
     deep_scan_archives: bool = True
     scan_symlinks: bool = True
     clamav: str | None = None          # path to clamscan, None = auto-detect
-    clamav_timeout: float = 120.0
+    clamav_timeout: float = 0.0       # 0 = wait as long as ClamAV needs
+    # 0 = no size limit: every file is content-scanned, large or small.
+    # Set a positive MB value only for a deliberately quick scan.
+    clamav_max_file_mb: int = 0
+    scan_workers: int = 0              # 0 = one quarter of the system cores
     max_archive_entries: int = 5000
     max_zip_ratio: int = 250
     max_zip_uncompressed: int = 8 * 1024 * 1024 * 1024
 
     def effective_clamav(self) -> str | None:
         return self.clamav if self.clamav is not None else find_clamscan()
+
+    def effective_workers(self) -> int:
+        if self.scan_workers > 0:
+            return self.scan_workers
+        try:
+            override = int(os.environ.get("TORRENTGUARD_SCAN_WORKERS", "0"))
+            if override > 0:
+                return override
+        except ValueError:
+            pass
+        return max(1, (os.cpu_count() or 1) // 4)
 
 
 @dataclass(slots=True)
@@ -85,6 +104,7 @@ class Verdict:
     mode: int = 0
     cached: bool = False               # verdict reused from the scan cache
     type_warning: bool = False         # executable/script type, ClamAV clean
+    advisory: bool = False             # keygen/PUA/HackTool signature, not malware
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -104,6 +124,12 @@ class ScanReport:
     cached: int = 0
     clamav_verified: bool = False
     type_warnings: int = 0
+    content_scanned: int = 0
+    not_scanned: int = 0
+    advisories: int = 0
+    chunked_files: int = 0
+    max_file_mb: int = 0
+    workers: int = 1
 
     @property
     def dangerous(self) -> list[Verdict]:
@@ -126,6 +152,11 @@ class ScanReport:
             f"danger       : {len(self.dangerous)}",
             f"quarantined  : {len(self.quarantined)}",
             f"type warnings: {self.type_warnings}",
+            f"advisories   : {self.advisories} (keygen/PUA, not quarantined)",
+            f"content scan : {self.content_scanned}/{len(self.verdicts)} file(s)"
+            + (f" ({self.chunked_files} chunked)" if self.chunked_files else ""),
+            f"scan workers : {self.workers} (of {os.cpu_count() or 1} cores)",
+            f"not scanned  : {self.not_scanned} (over size limit)",
             f"cached       : {self.cached}",
             f"clamav       : "
             f"{'used, self-test ok' if self.clamav_used and self.clamav_verified else 'not available'}",
@@ -155,6 +186,12 @@ class ScanReport:
             "clamav_verified": self.clamav_verified,
             "cached": self.cached,
             "type_warnings": self.type_warnings,
+            "advisories": self.advisories,
+            "chunked_files": self.chunked_files,
+            "content_scanned": self.content_scanned,
+            "not_scanned": self.not_scanned,
+            "max_file_mb": self.max_file_mb,
+            "workers": self.workers,
             "verdicts": [v.to_dict() for v in self.verdicts],
             "errors": self.errors,
         }
@@ -210,8 +247,14 @@ def vendored_root(clamscan_path: str) -> str | None:
     return None
 
 
-def _clamav_command(clamscan: str) -> list[str]:
+def _clamav_command(clamscan: str, max_file_mb: int = 512) -> list[str]:
     cmd = [clamscan, "--no-summary", "--stdout", "--infected"]
+    cap = max_file_mb if max_file_mb > 0 else 1_000_000
+    cap = max(1, cap)
+    cmd += [f"--max-filesize={cap}M",
+            f"--max-scansize={min(cap * 2, 2_000_000)}M",
+            f"--pcre-max-filesize={cap}M",
+            "--alert-exceeds-max=yes"]
     vendored = vendored_root(clamscan)
     env_db = None
     if vendored is not None:
@@ -236,7 +279,8 @@ def _clamav_env(clamscan: str) -> dict:
 
 
 def clamav_scan_paths(paths: list[str], clamscan: str, timeout: float,
-                      chunk: int = 250) -> dict[str, str]:
+                      chunk: int = 250,
+                      max_file_mb: int = 512) -> dict[str, str]:
     """Scan many files in as few ClamAV runs as possible.
 
     Loading a 100 MB signature database costs seconds, so batching matters:
@@ -245,23 +289,35 @@ def clamav_scan_paths(paths: list[str], clamscan: str, timeout: float,
     results: dict[str, str] = {}
     for start in range(0, len(paths), chunk):
         batch = paths[start:start + chunk]
-        cmd = _clamav_command(clamscan) + batch
+        cmd = _clamav_command(clamscan, max_file_mb) + batch
         try:
-            proc = subprocess.run(cmd, capture_output=True, timeout=timeout,
+            proc = subprocess.run(cmd, capture_output=True,
+                                  timeout=timeout or None,
                                   env=_clamav_env(clamscan), check=False)
         except (OSError, subprocess.SubprocessError):
             continue
         out = (proc.stdout + proc.stderr).decode("utf-8", "replace")
+        skipped = 0
+        hard_error = False
         for line in out.splitlines():
+            if "ERROR" in line or "Can't open file" in line:
+                hard_error = True
             if "FOUND" not in line or ": " not in line:
                 continue
             pathpart, _, sigpart = line.rpartition(": ")
             name = sigpart.replace("FOUND", "").strip()
-            results[os.path.abspath(pathpart)] = f"infected: {name}"[:120]
-        # With --infected, clean files print nothing at all; and a single
-        # detection makes the exit code 1.  So "not listed" means clean
-        # whenever the run itself succeeded (0 = clean, 1 = infected found).
-        if proc.returncode in (0, 1):
+            key = os.path.abspath(pathpart)
+            if name.startswith("Heuristics.Limits.Exceeded"):
+                results[key] = f"skipped: {name.split('.', 2)[-1]}"[:120]
+                skipped += 1
+            else:
+                results[key] = f"infected: {name}"[:120]
+        # --infected prints nothing for clean files.  Exit 0/1 means the run
+        # succeeded; exit 2 with limit alerts means oversized files were
+        # skipped but the rest were inspected.  Other exits/errors are not
+        # treated as clean.
+        if proc.returncode in (0, 1) or (proc.returncode == 2
+                                         and skipped and not hard_error):
             for path in batch:
                 key = os.path.abspath(path)
                 if key not in results:
@@ -269,11 +325,137 @@ def clamav_scan_paths(paths: list[str], clamscan: str, timeout: float,
     return results
 
 
-def _clamav_scan(path: str, clamscan: str, timeout: float) -> str:
-    """Return '', 'clean', or 'infected: <name>' for one file."""
-    cmd = _clamav_command(clamscan) + [path]
+def _parallel_scan(paths: list[str], clamscan: str, timeout: float,
+                   max_file_mb: int, workers: int) -> dict[str, str]:
+    if not paths:
+        return {}
+    workers = max(1, min(workers, len(paths)))
+    buckets: list[list[str]] = [[] for _ in range(workers)]
+    loads = [0] * workers
+    for path in paths:
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            size = 0
+        index = min(range(workers), key=lambda i: loads[i])
+        buckets[index].append(path)
+        loads[index] += size
+    if workers == 1:
+        return clamav_scan_paths(buckets[0], clamscan, timeout, 250,
+                                 max_file_mb)
+    from concurrent.futures import ThreadPoolExecutor
+    results: dict[str, str] = {}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(clamav_scan_paths, bucket, clamscan, timeout,
+                               250, max_file_mb)
+                   for bucket in buckets]
+        for future in futures:
+            try:
+                results.update(future.result())
+            except Exception:                     # noqa: BLE001
+                continue
+    return results
+
+
+def _copy_range(src: str, dst: str, start: int, length: int) -> None:
+    with open(src, "rb") as source, open(dst, "wb") as target:
+        source.seek(start)
+        left = length
+        while left > 0:
+            block = source.read(min(8 * 1024 * 1024, left))
+            if not block:
+                break
+            target.write(block)
+            left -= len(block)
+
+
+def _scan_chunked(path: str, clamscan: str, timeout: float,
+                  max_file_mb: int, workers: int,
+                  chunk_bytes: int = CHUNK_BYTES,
+                  overlap: int = CHUNK_OVERLAP) -> str:
+    """Scan a >2 GiB file in overlapping pieces; every byte is inspected.
+
+    ClamAV 1.5 refuses a single file larger than 2 GiB.  Chunking preserves
+    full byte coverage (the overlap covers signatures crossing a boundary)
+    but cannot reconstruct container-level context across chunks; such files
+    are marked "chunked" in the report.
+    """
+    import tempfile
     try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=timeout,
+        size = os.path.getsize(path)
+    except OSError as exc:
+        return f"skipped: cannot stat ({exc})"
+    step = max(1, chunk_bytes - overlap)
+    starts = list(range(0, size, step))
+    if starts and starts[-1] + chunk_bytes < size:
+        starts.append(size - chunk_bytes)
+    temp_dir = tempfile.mkdtemp(prefix="tg-chunks-")
+    try:
+        for wave_start in range(0, len(starts), workers):
+            wave = starts[wave_start:wave_start + workers]
+            temp_paths: list[str] = []
+            try:
+                for index, start in enumerate(wave):
+                    temp = os.path.join(temp_dir, f"chunk-{wave_start + index:05d}")
+                    _copy_range(path, temp, start,
+                                min(chunk_bytes, size - start))
+                    temp_paths.append(temp)
+                results = _parallel_scan(temp_paths, clamscan, timeout,
+                                         max_file_mb, workers)
+                for temp in temp_paths:
+                    note = results.get(os.path.abspath(temp), "")
+                    if note.startswith("infected"):
+                        return note
+                    if not note.startswith("clean"):
+                        return (note or "skipped: chunk scan failed")
+            finally:
+                for temp in temp_paths:
+                    try:
+                        os.unlink(temp)
+                    except OSError:
+                        pass
+        return "clean (chunked)"
+    finally:
+        try:
+            import shutil
+            shutil.rmtree(temp_dir, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def clamav_scan_files(paths: list[str], clamscan: str, timeout: float,
+                      max_file_mb: int = 0, workers: int = 0) -> dict[str, str]:
+    """Scan every path; >2 GiB files use full-coverage chunking."""
+    if not paths:
+        return {}
+    workers = workers or max(1, (os.cpu_count() or 1) // 4)
+    normal: list[str] = []
+    huge: list[str] = []
+    for path in paths:
+        try:
+            (huge if os.path.getsize(path) > CLAMAV_MAX_BYTES else normal).append(path)
+        except OSError:
+            normal.append(path)
+    results = _parallel_scan(normal, clamscan, timeout, max_file_mb, workers)
+    for path in huge:
+        results[os.path.abspath(path)] = _scan_chunked(
+            path, clamscan, timeout, max_file_mb, workers)
+    return results
+
+
+
+def _clamav_scan(path: str, clamscan: str, timeout: float,
+                 max_file_mb: int = 512) -> str:
+    """Return '', 'clean', 'infected: <name>' or 'skipped: <reason>'."""
+    try:
+        if os.path.getsize(path) > CLAMAV_MAX_BYTES:
+            return "skipped: larger than ClamAV's 2 GiB limit (use scan_download)"
+    except OSError:
+        pass
+    cmd = _clamav_command(clamscan, max_file_mb) + [path]
+    try:
+        proc = subprocess.run(cmd, capture_output=True,
+                              timeout=timeout or None,
                               env=_clamav_env(clamscan), check=False)
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -281,6 +463,8 @@ def _clamav_scan(path: str, clamscan: str, timeout: float) -> str:
     for line in out.splitlines():
         if "FOUND" in line:
             name = line.rsplit(":", 1)[-1].replace("FOUND", "").strip()
+            if name.startswith("Heuristics.Limits.Exceeded"):
+                return f"skipped: {name.split('.', 2)[-1]}"[:120]
             return f"infected: {name}"[:120]
     if proc.returncode == 0:
         return "clean"
@@ -361,6 +545,23 @@ def _archive_findings(path: str, policy: Policy) -> list[str]:
     except (OSError, ValueError):
         findings.append("archive could not be inspected safely")
     return findings
+
+
+def clamav_advisory(name: str) -> bool:
+    """True for signatures that are not confirmed malware.
+
+    Keygens, PUA, HackTool/Riskware tools and generic heuristic hits are
+    reported and kept, not quarantined.  Signature names in a real malware
+    family (Trojan/Worm/Virus/Backdoor/Rootkit/Ransom/...) remain malware.
+    """
+    low = name.lower()
+    if any(tag in low for tag in ("keygen", "pua", "hacktool", "riskware",
+                                  "unwanted", "tool.")):
+        return True
+    if low.startswith("heuristics.") and not low.startswith(
+            "heuristics.limits."):
+        return True
+    return False
 
 
 def scan_file(path: str, relpath: str, policy: Policy, *,
@@ -444,13 +645,29 @@ def scan_file(path: str, relpath: str, policy: Policy, *,
     if clamav_note is not None:
         clam_note = clamav_note
     elif clamscan and size > 0:
-        clam_note = _clamav_scan(path, clamscan, policy.clamav_timeout)
+        clam_note = _clamav_scan(path, clamscan, policy.clamav_timeout,
+                                 policy.clamav_max_file_mb)
     type_warning = False
+    advisory = False
     if clam_note.startswith("infected"):
-        risk = Risk.DANGER
-        escalate = True
-        findings.append(f"ClamAV detected {clam_note.split(':', 1)[-1].strip()}")
-    elif clam_note == "clean" and not escalate:
+        signature = clam_note.split(":", 1)[-1].strip()
+        if clamav_advisory(signature) and not escalate:
+            advisory = True
+            type_warning = (name_assessment.kind in ("executable", "script")
+                            or content_assessment.kind in ("executable", "script"))
+            findings.append(
+                f"ClamAV advisory: {signature} — keygen/PUA/tool signature, "
+                f"not confirmed malware; kept")
+            risk = Risk.SAFE
+        else:
+            risk = Risk.DANGER
+            escalate = True
+            findings.append(f"ClamAV detected {signature}")
+    elif clam_note.startswith("skipped"):
+        findings.append("ClamAV did not inspect the content: "
+                        + clam_note.removeprefix("skipped: ")
+                        + " (size scan limit)")
+    elif clam_note.startswith("clean") and not escalate:
         # A real content scan is the authority for malware.  Type-based and
         # "unknown extension" rules are advisory once ClamAV has looked at
         # the bytes; only structural findings (disguised file, setuid, archive
@@ -473,6 +690,7 @@ def scan_file(path: str, relpath: str, policy: Policy, *,
         name_risk=int(name_assessment.risk), content_risk=int(content_assessment.risk),
         reasons=findings, sha256=_sha256(path) if size <= HASH_LIMIT else "",
         clamav=clam_note, mode=mode, type_warning=type_warning,
+        advisory=advisory,
     )
     return verdict
 
@@ -730,7 +948,7 @@ def delete_quarantine(root: str, name: str) -> tuple[bool, str]:
 
 
 SCAN_CACHE_FILE = "scan-cache.json"
-SCAN_CACHE_VERSION = 2
+SCAN_CACHE_VERSION = 3
 
 
 def _cache_path(root: str) -> str:
@@ -798,7 +1016,9 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
                   progress=None, incremental: bool = False) -> ScanReport:
     """Scan everything under `root`, apply the policy, write a JSON report."""
     policy = policy or Policy()
-    report = ScanReport(root=root, torrent=meta.name if meta else "")
+    report = ScanReport(root=root, torrent=meta.name if meta else "",
+                        max_file_mb=policy.clamav_max_file_mb,
+                        workers=policy.effective_workers())
     clamscan = policy.effective_clamav()
     report.clamav_used = bool(clamscan)
     eicar_path = _write_eicar() if clamscan else ""
@@ -833,14 +1053,29 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
                     and st.st_mtime_ns == info.get("mtime_ns")):
                 skipped[path] = info
 
+    if progress:
+        total_bytes = 0
+        for path, _rel in entries:
+            try:
+                total_bytes += os.path.getsize(path)
+            except OSError:
+                pass
+        phase = (f"content scan: {len(entries)} file(s), "
+                 f"{total_bytes / (1 << 30):.1f} GiB, "
+                 f"{policy.effective_workers()} workers — large files take time")
+        progress(0, len(entries), Verdict(
+            relpath=phase, size=0, risk=0, kind="scan", name_risk=0,
+            content_risk=0, reasons=[]))
     clam_notes: dict[str, str] = {}
     if clamscan:
         regular = [p for p, _ in entries if os.path.isfile(p)
                    and not os.path.islink(p) and p not in skipped]
         batch = regular + ([eicar_path] if eicar_path else [])
         if batch:
-            clam_notes = clamav_scan_paths(batch, clamscan,
-                                           policy.clamav_timeout)
+            clam_notes = clamav_scan_files(
+                batch, clamscan, policy.clamav_timeout,
+                max_file_mb=policy.clamav_max_file_mb,
+                workers=policy.effective_workers())
         if eicar_path:
             note = clam_notes.pop(os.path.abspath(eicar_path), "")
             report.clamav_verified = note.startswith("infected")
@@ -868,7 +1103,9 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
                 name_risk=0, content_risk=0,
                 reasons=["unchanged since last scan (cached)"],
                 mode=int(info.get("mode", 0)), cached=True,
-                type_warning=bool(info.get("type_warning", False)))
+                type_warning=bool(info.get("type_warning", False)),
+                advisory=bool(info.get("advisory", False)),
+                clamav=str(info.get("clamav") or ""))
             report.cached += 1
             if verdict.type_warning:
                 report.type_warnings += 1
@@ -879,6 +1116,8 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
                     "risk": verdict.risk, "kind": verdict.kind,
                     "mode": verdict.mode,
                     "type_warning": verdict.type_warning,
+                    "advisory": verdict.advisory,
+                    "clamav": verdict.clamav,
                 }
             except OSError:
                 pass
@@ -895,11 +1134,21 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
                         "risk": verdict.risk, "kind": verdict.kind,
                         "mode": verdict.mode,
                         "type_warning": verdict.type_warning,
+                        "advisory": verdict.advisory,
+                        "clamav": verdict.clamav,
                     }
             except OSError:
                 pass
         if verdict.type_warning:
             report.type_warnings += 1
+        if verdict.advisory:
+            report.advisories += 1
+        if "chunked" in verdict.clamav:
+            report.chunked_files += 1
+        if verdict.clamav.startswith(("clean", "infected")):
+            report.content_scanned += 1
+        elif verdict.clamav.startswith("skipped"):
+            report.not_scanned += 1
         report.verdicts.append(verdict)
         if progress is not None:
             try:

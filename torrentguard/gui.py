@@ -618,6 +618,10 @@ class TorrentGuardGUI:
             caution = int(job.get("caution", 0) or 0)
             done, total = job.get("files_done"), job.get("files_total")
             type_warnings = int(job.get("type_warnings", 0) or 0)
+            advisories = int(job.get("advisories", 0) or 0)
+            not_scanned = int(job.get("not_scanned", 0) or 0)
+            content_scanned = int(job.get("content_scanned", 0) or 0)
+            chunked = int(job.get("chunked_files", 0) or 0)
             if status == "running":
                 text = "scanning"
                 if total:
@@ -627,10 +631,18 @@ class TorrentGuardGUI:
                 text += f" · {dangerous} dangerous, {caution} caution so far"
             elif status == "done":
                 text = f"scan finished — {dangerous} malware"
+                if advisories:
+                    text += f" · {advisories} advisory (kept)"
                 if type_warnings:
                     text += f" · {type_warnings} type warning(s)"
                 if caution:
                     text += f" · {caution} caution"
+                if content_scanned:
+                    text += f" · content-scanned {content_scanned}"
+                if chunked:
+                    text += f" ({chunked} chunked)"
+                if not_scanned:
+                    text += f" · {not_scanned} NOT scanned (too large)"
                 if job.get("clamav_used") is False:
                     text += " · ClamAV unavailable (type rules only)"
                 elif job.get("clamav_verified"):
@@ -712,7 +724,8 @@ class TorrentGuardGUI:
                   and int(job.get("dangerous", 0) or 0) else
                   WARN if kind == "scan" and status == "done"
                   and (job.get("clamav_used") is False
-                       or int(job.get("scan_errors", 0) or 0)) else
+                       or int(job.get("scan_errors", 0) or 0)
+                       or int(job.get("not_scanned", 0) or 0)) else
                   BAD if kind == "verify" and status == "done"
                   and int(job.get("missing_pieces", 0) or 0) else
                   OK if status == "done" else
@@ -727,7 +740,8 @@ class TorrentGuardGUI:
             bar_style = "Bad.Horizontal.TProgressbar"
         elif (kind == "scan" and status == "done"
               and (job.get("clamav_used") is False
-                   or int(job.get("scan_errors", 0) or 0))):
+                   or int(job.get("scan_errors", 0) or 0)
+                   or int(job.get("not_scanned", 0) or 0))):
             bar_style = "Wait.Horizontal.TProgressbar"
         elif (kind == "verify" and status == "done"
               and int(job.get("missing_pieces", 0) or 0)):

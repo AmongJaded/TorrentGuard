@@ -488,7 +488,9 @@ def _cmd_download(args: argparse.Namespace) -> int:
         return 0
     print("\n  scanning downloaded files …")
     policy = guard.Policy(quarantine_caution=args.quarantine_caution,
-                          clamav=args.clamav or None)
+                          clamav=args.clamav or None,
+                          clamav_max_file_mb=args.max_file_mb,
+                          scan_workers=args.workers)
     report = guard.scan_download(download_dir, meta, policy=policy)
     print()
     print(report.summary())
@@ -514,7 +516,9 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print(f"{PROG}: not a directory: {target}", file=sys.stderr)
         return 1
     policy = guard.Policy(quarantine_caution=args.quarantine_caution,
-                          clamav=args.clamav or None)
+                          clamav=args.clamav or None,
+                          clamav_max_file_mb=args.max_file_mb,
+                          scan_workers=args.workers)
     job_id = os.environ.get("TG_JOB_ID", "")
     jobs_mod = None
     if job_id:
@@ -555,6 +559,12 @@ def cmd_scan(args: argparse.Namespace) -> int:
             dangerous=len(report.dangerous),
             caution=len(report.cautionary),
             type_warnings=report.type_warnings,
+            advisories=report.advisories,
+            content_scanned=report.content_scanned,
+            not_scanned=report.not_scanned,
+            chunked_files=report.chunked_files,
+            max_file_mb=report.max_file_mb,
+            workers=report.workers,
             clamav_used=report.clamav_used,
             clamav_verified=report.clamav_verified,
             scan_errors=len(report.errors),
@@ -566,12 +576,13 @@ def cmd_scan(args: argparse.Namespace) -> int:
                    f"scan: {len(report.dangerous)} malware finding(s), "
                    f"{report.type_warnings} type warning(s)",
                    path=target, label="Open folder")
-        elif report.errors:
+        elif report.errors or report.not_scanned:
             from .notify import notify
-            notify("TorrentGuard",
-                   "scan finished with a ClamAV problem — see the scan "
-                   "report (type rules only)", path=target,
-                   label="Open folder")
+            detail = (f"{report.not_scanned} file(s) could not be content-"
+                      f"scanned" if report.not_scanned else
+                      "scan finished with a ClamAV problem")
+            notify("TorrentGuard", detail + " — see the scan report",
+                   path=target, label="Open folder")
     return 2 if report.dangerous else 0
 
 
@@ -1127,6 +1138,12 @@ def build_parser() -> argparse.ArgumentParser:
                       help="re-hash files already on disk instead of trusting "
                            "the saved progress")
     p_dl.add_argument("--announce-interval", type=int, default=900)
+    p_dl.add_argument("--max-file-mb", type=int, default=0,
+                      help="content-scan cap for the post-download scan "
+                           "(0 = every file, the default)")
+    p_dl.add_argument("--workers", type=int, default=0,
+                      help="parallel ClamAV processes for the post-download "
+                           "scan (0 = quarter of cores)")
     p_dl.add_argument("--max-download", type=float, default=0, metavar="KBPS",
                       help="download speed limit in KiB/s (0 = unlimited)")
     p_dl.add_argument("--announce-port", type=int, default=6881,
@@ -1142,6 +1159,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--clamav", default=None)
     p_scan.add_argument("--incremental", action="store_true",
                         help="reuse unchanged files from the last scan")
+    p_scan.add_argument("--max-file-mb", type=int, default=0,
+                        help="skip content-scanning files above this MB "
+                             "(0 = scan every file, the default)")
+    p_scan.add_argument("--workers", type=int, default=0,
+                        help="parallel ClamAV processes (0 = quarter of cores)")
     p_scan.set_defaults(func=cmd_scan, job_ok_codes={0, 2})
     p_w = sub.add_parser("watch", help="watch a folder for new torrents")
     p_w.add_argument("directory")

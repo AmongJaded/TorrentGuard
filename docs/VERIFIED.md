@@ -741,40 +741,57 @@ round-trip. Full suite: **219 tests pass**.
 
 Full suite: **235 tests pass**.
 
-## 22. Real malware scanning: content beats extension
+## 22. Real malware scanning: every byte, no keygen false alarms
 
-The scanner was using a real ClamAV pass, but the **verdict** still came from
-type rules: a 226-file scan had `clamav: clean` for every file, yet 32 clean
-DLLs were quarantined as `danger` and 174 Xbox data files (`.rpf`/`.ttpf`) were
-warned as “unknown → caution”. That is the “random files” behaviour.
+Two successive problems surfaced:
 
-Changes:
+1. A 226-file scan had `clamav: clean` for every file, yet 32 clean DLLs were
+   quarantined as `danger` and 174 Xbox `.rpf`/`.ttpf` files were warned as
+   “unknown → caution”: type rules overrode the clean content result.
+2. The “clean” claim was itself false for large files: ClamAV 1.5.4 silently
+   skips files over **2 GiB** and assumes them clean. This folder contains 36
+   files above 512 MB, including a 76 GB `levels.rpf`; they had never been
+   inspected.
 
-* **ClamAV is the authority for content.** When a file is scanned and ClamAV
-  reports it clean, type/unknown heuristics are cleared: the risk becomes
-  `safe`, unknown game data is accepted, and a clean executable/script is
-  recorded as `type_warning=True` (shown as a type warning, never quarantined).
-  Structural findings (disguised content, symlink, setuid, archive payloads,
-  PDF JavaScript/actions) stay `danger` regardless of ClamAV.
-* **EICAR self-test** runs inside the same ClamAV batch on every scan; the
-  report records `clamav_verified`. If the engine/database cannot detect
-  EICAR, ClamAV results are discarded and the type rules apply (fail-closed);
-  the scan is shown amber with a visible problem. `doctor` runs the same test.
-* **Cache version 2**: old incremental entries contain the old heuristic
-  verdicts, so they are rejected and the files are rescanned rather than
-  reusing “danger from extension”.
-* **Restore clean**: `guard.restore_clean_quarantine()`, CLI
-  `quarantine --restore-clean`, and the GUI button restore files ClamAV
-  explicitly cleared (structural findings excluded, mode 0600). The 42 old
-  quarantine entries from the 226-file scan are all ClamAV-clean; the GUI now
-  labels them `clean` instead of `danger`.
+Fixes:
 
-Evidence: a real scan of a temp folder containing a clean DLL, `.rpf` data and
-EICAR reports `danger 1 / type warnings 1 / ClamAV used, self-test ok`; the
-clean DLL and unknown `.rpf` remain, EICAR is quarantined. Guard tests cover
-clean executable/unknown files, structural overrides, real ClamAV+EICAR,
-cache-version rejection and restore-clean. **249 tests pass**; screenshot of
-the clean scan shows `0 malware · 32 type warnings · ClamAV self-test ok`.
+* **Full content coverage.** `clamav_max_file_mb` defaults to `0` — every
+  regular file is scanned. Files below 2 GiB are batched; files above are read
+  in **1.5 GiB chunks with a 64 MiB overlap** and scanned, so every byte is
+  covered. The report records `content_scanned`, `not_scanned`,
+  `chunked_files`, `workers` and `max_file_mb`; a file that ClamAV cannot
+  inspect is never called clean.
+* **¼ of the cores.** Four size-balanced ClamAV workers run in parallel on this
+  16-core machine (`scan_workers=0` auto-selects `cpu_count//4`); `--workers N`
+  overrides it. No timeout is imposed by default, so a 76 GB file can finish;
+  Stop kills the job tree.
+* **ClamAV content is the authority** for scanned files: clean content clears
+  type/unknown heuristics. Clean executables/scripts become `type_warning`, not
+  danger; unknown game data is safe. Structural findings (disguise, symlink,
+  setuid, archive payloads, PDF JavaScript/actions) stay `danger`.
+* **No keygen false alarms.** Confirmed malware-family signatures (`Trojan`,
+  `Worm`, `Virus`, `Backdoor`, `Rootkit`, `Ransom`, ...) are quarantined.
+  `Keygen`, `PUA`, `HackTool`, `Riskware`, `Unwanted`, `Tool.` and generic
+  `Heuristics.*` names are recorded as `advisory`, kept, and never quarantined.
+* **EICAR self-test** is folded into the same ClamAV batch; `clamav_verified`
+  is recorded. If it fails, ClamAV results are discarded and the type rules
+  apply fail-closed (scan amber). `doctor` runs the test too.
+* **Cache version 3** rejects all older heuristic/clean verdicts, so the next
+  incremental scan actually re-inspects the bytes.
+* **Restore clean** (`quarantine --restore-clean`, GUI button) restores the 42
+  old ClamAV-clean quarantine entries; the GUI labels them `clean`.
+
+Evidence: a real scan of a temp folder with a clean DLL, `.rpf`, keygen and
+EICAR reports `content scan 4/4 · scan workers 4 · not scanned 0 · danger 1`
+(EICAR) with the clean DLL/keygen/`.rpf` kept. A chunk-boundary test embeds a
+marker across a chunk edge and detects it; a 120 MB file is no longer skipped
+by default. The GUI clean scan shows `0 malware · 32 type warnings · ClamAV
+self-test ok`, and the quarantine dialog shows the ClamAV column and Restore
+clean. **256 tests pass.**
+
+Known limits: ClamAV is signature/heuristic based, not semantic execution; a
+chunked >2 GiB file loses container context across chunk boundaries (every
+byte is still scanned); a 200 GB folder takes hours; no antivirus is 100%.
 
 ## 23. Incident during verification
 

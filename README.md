@@ -34,7 +34,7 @@ codebase is ~4,000 lines you can read.
 | **Information leaking through the app itself** | No environment proxies, no redirects, no DHT broadcasting, no persistent client fingerprint (peer id rotates every session). |
 | **IP leak when you use a VPN** | Optional VPN binding: outbound sockets are bound to the VPN interface's address and the session **fails closed** if the interface disappears. Mesh VPNs (Tailscale/ZeroTier) are deliberately not accepted as leak protection, because they do not hide your IP. |
 | **Accidental execution later** | Every downloaded file is created `0600`; execute bits are stripped after the scan; quarantined files are `0000`. |
-| **Known malware** | Real ClamAV content scan (one batched pass, EICAR self-test, root-less vendored engine — see below); clean files are not treated as malware. |
+| **Known malware** | Full ClamAV content scan of every regular file, in parallel with a quarter of the cores; files over ClamAV’s 2 GiB limit are scanned in 1.5 GiB overlapping chunks, so no file is skipped by size. EICAR self-test each run; keygen/PUA signatures are advisories, not malware. |
 | **Symlinks planted by a torrent** | Writes use `O_NOFOLLOW`; symlinks in the download are removed and reported. |
 
 ## Known limitations
@@ -48,10 +48,12 @@ codebase is ~4,000 lines you can read.
 
 ## What it can *not* do (read this)
 
-* **No antivirus is 100 %.** The guard is a policy firewall (type, structure,
-  behaviour), not a signature engine. Install ClamAV and it is used
-  automatically (see below), but a determined, freshly written payload in a
-  format you open anyway can still be dangerous.
+* **No antivirus is 100 %.** ClamAV is a signature/heuristic engine: it checks
+  bytes, not the meaning of code, and it can miss a freshly written payload.
+  The type/structure rules are there as a fail-closed secondary layer. Full
+  scans of hundreds of GB take hours; that is the cost of checking every byte.
+  Files over 2 GiB are scanned in overlapping chunks, which covers every byte
+  but cannot reconstruct archive/container context across a chunk boundary.
 * **A torrent's hashes prove integrity, not innocence.** SHA-1 tells you the
   file matches what the torrent author published; the author can be malicious.
   That is why type-based blocking and preflight matter more than the hashes.
@@ -146,17 +148,22 @@ The main window shows **downloads**, not file lists:
   with the reason, and can restore (without execute permission) or delete it.
   CLI: `torrentguard quarantine <dir> [--recursive] [--restore NAME|#]
   [--restore-clean] [--delete NAME|#] [--restore-all|--delete-all]`.
-* **Scans are real malware scans, not type guessing.** ClamAV inspects the
-  actual bytes (batched, with an EICAR self-test each run). Anything it flags is
-  malware and gets quarantined. Files it clears are **safe**, including unknown
-  Xbox/game data extensions (`.rpf`, `.ttpf`) and clean executables — the latter
-  appear as **type warnings**, not danger, and are not quarantined. Structural
-  findings (disguised file, symlink, setuid, malicious archive/PDF actions)
-  stay dangerous. If ClamAV is missing or its self-test fails, the old
-  type-based rules apply and the scan is marked amber. **More ▾ → Quarantine…
-  → Restore clean** brings back files that ClamAV explicitly cleared.
-  *Scan folder* / **Scan selected** run in the background, stream
-  progress/findings, and open the report.
+* **Scans are real, full-content malware scans.** Every regular file is
+  scanned — no size exemption. Four ClamAV workers (a quarter of this 16-core
+  machine) scan size-balanced batches; files over ClamAV's 2 GiB per-file
+  limit are split into 1.5 GiB chunks with 64 MiB overlap, so every byte is
+  inspected. The job shows the file/byte phase and current path; a 200 GB game
+  folder legitimately takes hours, and Stop cancels it.
+  **Only confirmed malware-family signatures are quarantined.** Keygen,
+  HackTool, PUA, Riskware and generic heuristic signatures are reported as
+  **advisories and kept**, so keygens don't trigger false quarantine. Clean
+  executables are type warnings, not danger; unknown Xbox/game data is safe
+  after a clean scan. Structural findings (disguised file, symlink, setuid,
+  malicious archive/PDF actions) stay dangerous. The EICAR self-test proves
+  the engine/database work; if ClamAV is missing or the self-test fails, the
+  type rules apply fail-closed and the scan is amber. **More ▾ → Quarantine… →
+  Restore clean** brings back files ClamAV explicitly cleared.
+  *Scan folder* / **Scan selected** run in the background and open the report.
 * **Queues, schedules and watch folders.** Settings → Downloads can cap active
   downloads (extras are queued and start automatically), start downloads only on
   AC power or between hours (e.g. `23-7`), and use incremental scans. *More ▾ →
@@ -395,18 +402,27 @@ system-wide and no root is used. (On this machine `/` is read-only and there is
 no `apt`, which is exactly why the app vendors the engine instead of demanding
 a system package.)
 
-The whole download is scanned in **one** ClamAV pass (loading 100 MB of
-signatures costs seconds, so batching matters): measured **7.4 s for 41 files**
-versus ~280 s file-by-file. Anything ClamAV flags is quarantined at
-mode `0000`. Anything it clears is treated as clean: unknown game-data
-extensions and clean executables are no longer labelled dangerous (executables
-are counted as *type warnings*). Structural findings such as a disguised
-executable still stay dangerous. Each scan runs the EICAR test file through the
-same batch to prove the engine and signatures work; `doctor` also runs it.
+Every regular file is content-scanned. Small files are batched, while files
+larger than 2 GiB — the hard per-file limit of ClamAV 1.5.4 — are read in
+1.5 GiB chunks with 64 MiB overlap and scanned by four workers (one quarter of
+this 16-core machine). Nothing is skipped by size; the report says exactly how
+many files were content-scanned and whether any chunked file was involved.
+A 200 GB folder therefore takes hours, not seconds; scans are background jobs
+and can be stopped.
+
+ClamAV findings are split: confirmed malware-family signatures (`Trojan`,
+`Worm`, `Virus`, `Backdoor`, `Rootkit`, `Ransom`, etc.) are quarantined at
+mode `0000`; keygen/PUA/HackTool/Riskware and generic heuristic signatures are
+**advisories** and the file is kept. Clean executables are type warnings, and
+unknown game-data extensions are safe after a clean scan. Structural findings
+such as a disguised executable still stay dangerous. Each run feeds an EICAR
+test file through the engine; `doctor` also runs the self-test.
 
 If no ClamAV is present — or the EICAR self-test fails — the type-based rules
 apply as a fail-closed fallback, and the scan result is marked amber. Set
-`TORRENTGUARD_DISABLE_CLAMAV=1` to force the fallback.
+`TORRENTGUARD_DISABLE_CLAMAV=1` to force the fallback. `scan --max-file-mb N`
+is available for a deliberately quick scan that reports, rather than hides,
+oversized files; `--workers N` overrides the quarter-core default.
 
 ---
 
