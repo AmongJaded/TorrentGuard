@@ -839,34 +839,136 @@ class TorrentGuardGUI:
 
     def _paste_magnet(self) -> None:
         dialog = tk.Toplevel(self.root)
-        dialog.title("Paste a magnet link")
+        dialog.title("Add a magnet link — TorrentGuard")
         dialog.configure(bg=BG)
-        dialog.geometry(_dialog_geometry(self.root, 720, 150))
+        dialog.geometry(_dialog_geometry(self.root, 780, 340))
+        dialog.minsize(620, 290)
+        dialog.resizable(True, True)
         dialog.transient(self.root)
         dialog.grab_set()
-        ttk.Label(dialog, text="Magnet link", style="TLabel").pack(
-            anchor="w", padx=14, pady=(14, 4))
-        var = tk.StringVar()
-        entry = tk.Entry(dialog, textvariable=var, bg=FIELD, fg=FG,
-                         insertbackground=FG, relief="flat",
-                         highlightthickness=1, highlightbackground=BORDER,
-                         font=("DejaVu Sans", 10))
-        entry.pack(fill="x", padx=14, ipady=5)
-        entry.focus_set()
+        try:
+            if self.icon_img is not None:
+                dialog.iconphoto(True, self.icon_img)
+        except tk.TclError:
+            pass
+
+        dialog.columnconfigure(0, weight=1)
+        dialog.rowconfigure(1, weight=1)
+
+        # -- header ------------------------------------------------------
+        header = tk.Frame(dialog, bg=PANEL, padx=18, pady=13)
+        header.grid(row=0, column=0, sticky="ew")
+        try:
+            self._magnet_icon = self.icon_img.subsample(2, 2) \
+                if self.icon_img is not None else None
+        except tk.TclError:
+            self._magnet_icon = None
+        if self._magnet_icon is not None:
+            tk.Label(header, image=self._magnet_icon, bg=PANEL).pack(
+                side="left", padx=(0, 12))
+        titles = tk.Frame(header, bg=PANEL)
+        titles.pack(side="left", fill="x", expand=True)
+        tk.Label(titles, text="Add from a magnet link", bg=PANEL, fg=FG,
+                 font=("DejaVu Sans", 16, "bold"), anchor="w").pack(
+            fill="x")
+        tk.Label(titles,
+                 text="Paste a magnet link, or use the Paste button. "
+                      "Right-click the box for Paste/Copy.",
+                 bg=PANEL, fg=MUTED, font=("DejaVu Sans", 9),
+                 anchor="w").pack(fill="x", pady=(2, 0))
+        tk.Frame(dialog, bg=ACCENT, height=2).grid(row=0, column=0,
+                                                   sticky="sew")
+
+        # -- body --------------------------------------------------------
+        body = tk.Frame(dialog, bg=PANEL, padx=18, pady=14)
+        body.grid(row=1, column=0, sticky="nsew")
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(1, weight=1)
+        tk.Label(body, text="MAGNET LINK", bg=PANEL, fg=MUTED,
+                 font=("DejaVu Sans", 8, "bold"), anchor="w").grid(
+            row=0, column=0, sticky="w")
+        field = tk.Frame(body, bg=BORDER, padx=1, pady=1)
+        field.grid(row=1, column=0, sticky="nsew", pady=(5, 6))
+        field.columnconfigure(0, weight=1)
+        field.rowconfigure(0, weight=1)
+        text = tk.Text(field, height=4, wrap="word", bg=FIELD, fg=FG,
+                       insertbackground=FG, relief="flat", font=(
+                           "DejaVu Sans Mono", 10), borderwidth=0,
+                       highlightthickness=0, padx=9, pady=8)
+        text.grid(row=0, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(field, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=scroll.set)
+        scroll.grid(row=0, column=1, sticky="ns")
+        text.focus_set()
+
+        status = tk.Label(body, text="", bg=PANEL, fg=MUTED, anchor="w",
+                          font=("DejaVu Sans", 9))
+        status.grid(row=2, column=0, sticky="sw")
+
+        # -- actions (always visible, outside the expanding body) --------
+        footer = tk.Frame(dialog, bg=PANEL, padx=18, pady=12)
+        footer.grid(row=2, column=0, sticky="ew")
+        paste_btn = ttk.Button(footer, text="Paste from clipboard")
+        paste_btn.pack(side="left")
+        ttk.Button(footer, text="Cancel", command=dialog.destroy).pack(
+            side="right", padx=(6, 0))
+        add = ttk.Button(footer, text="Add magnet", style="Accent.TButton")
+        add.pack(side="right", padx=6)
+
+        def paste_clipboard() -> None:
+            try:
+                data = dialog.clipboard_get()
+            except tk.TclError:
+                status.configure(text="The clipboard is empty.", fg=WARN)
+                return
+            data = data.strip()
+            if not data:
+                status.configure(text="The clipboard is empty.", fg=WARN)
+                return
+            text.delete("1.0", "end")
+            text.insert("1.0", data)
+            text.see("end")
+            text.focus_set()
+            status.configure(text="Pasted — press Add magnet.", fg=OK)
 
         def submit() -> None:
-            text = var.get().strip()
+            raw = text.get("1.0", "end").strip()
+            value = "".join(raw.split())
+            if not value:
+                status.configure(text="Paste a magnet link first.", fg=BAD)
+                text.focus_set()
+                return
             dialog.destroy()
-            if text:
-                self._begin(text)
+            self._begin(value)
 
-        row = ttk.Frame(dialog)
-        row.pack(fill="x", padx=14, pady=12)
-        ttk.Button(row, text="Add", style="Accent.TButton",
-                   command=submit).pack(side="right")
-        ttk.Button(row, text="Cancel", command=dialog.destroy).pack(
-            side="right", padx=6)
-        entry.bind("<Return>", lambda _e: submit())
+        def popup(event) -> None:
+            menu = tk.Menu(text, tearoff=0, bg=PANEL, fg=FG,
+                           activebackground=SELECTION, activeforeground=FG,
+                           bd=0)
+            menu.add_command(label="Paste", command=paste_clipboard)
+            menu.add_command(label="Cut",
+                             command=lambda: text.event_generate("<<Cut>>"))
+            menu.add_command(label="Copy",
+                             command=lambda: text.event_generate("<<Copy>>"))
+            menu.add_command(label="Select all",
+                             command=lambda: (text.tag_add("sel", "1.0", "end"),
+                                              text.mark_set("insert", "end")))
+            try:
+                menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                menu.grab_release()
+
+        text.bind("<Button-3>", popup)
+        text.bind("<Control-Return>", lambda _e: (submit(), "break")[1])
+        dialog.bind("<Escape>", lambda _e: dialog.destroy())
+        add.configure(command=submit)
+        paste_btn.configure(command=paste_clipboard)
+        ToolTip(paste_btn, "Read the clipboard without using Ctrl+V")
+        dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+        dialog.update_idletasks()
+        dialog.lift()
+        dialog.focus_force()
+        text.focus_set()
 
     def _begin(self, source: str) -> None:
         ok = self.state.resolve(source)

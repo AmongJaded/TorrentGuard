@@ -821,6 +821,15 @@ byte is still scanned); a 200 GB folder takes hours; no antivirus is 100%.
   backup kept), plus an empty-state card, tooltips for toolbar/health/table,
   a separator under the toolbar, and a clearer scan-thread hint. Layout,
   job handling, buttons and window fitting are unchanged.
+* **Magnet dialog rebuilt**: the old fixed 720x150 dialog clipped its own
+  entry/actions. The new one uses a header icon/accent strip, a bordered
+  multi-line magnet field, a status line, and a footer that is gridded
+  independently of the expanding body — Add/Cancel are visible at open.
+  **Paste from clipboard** button reads the clipboard; right-click on the field
+  offers Paste/Cut/Copy/Select all; long magnets wrap; the dialog is resizable
+  with a 620x290 minimum. Verified by invoking the Paste button with a test
+  clipboard value (`magnet:?xt=urn:btih:abc123&dn=Test`) and reading the field
+  back; screenshot updated at `docs/screenshots/magnet.png`.
 * **Evidence**: 258 tests pass; a real two-file download printed `live scan: 2
   file(s) already checked`, final `safe 2 · content scan 2/2 · pre-scanned 2`;
   the empty-state and scan-thread settings screenshots were rendered and read

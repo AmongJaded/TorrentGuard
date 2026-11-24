@@ -183,6 +183,11 @@ The main window shows **downloads**, not file lists:
   torrent and reports missing/corrupt pieces with a JSON report; CLI:
   `torrentguard verify file.torrent -d DIR`. Incremental scans reuse unchanged
   files from the last scan (`scan --incremental`).
+* **Magnet dialog that fits.** The paste window opens at a usable size with the
+  **Add magnet** and **Cancel** buttons always visible. There is a
+  **Paste from clipboard** button and a right-click **Paste/Copy/Select all**
+  menu, so nobody is forced to use Ctrl+V. The link field wraps long magnets;
+  the window is resizable and remembers no odd size.
 * **Clickable notifications.** Completion/failure/scan/verify notifications
   carry an **Open folder** action; clicking the notification (or its button)
   opens the download folder. If the desktop doesn’t show notification actions,
