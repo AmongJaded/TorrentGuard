@@ -34,7 +34,7 @@ codebase is ~4,000 lines you can read.
 | **Information leaking through the app itself** | No environment proxies, no redirects, no DHT broadcasting, no persistent client fingerprint (peer id rotates every session). |
 | **IP leak when you use a VPN** | Optional VPN binding: outbound sockets are bound to the VPN interface's address and the session **fails closed** if the interface disappears. Mesh VPNs (Tailscale/ZeroTier) are deliberately not accepted as leak protection, because they do not hide your IP. |
 | **Accidental execution later** | Every downloaded file is created `0600`; execute bits are stripped after the scan; quarantined files are `0000`. |
-| **Known malware** | Optional ClamAV integration (one batched pass per download, works with a root-less vendored engine — see below). |
+| **Known malware** | Real ClamAV content scan (one batched pass, EICAR self-test, root-less vendored engine — see below); clean files are not treated as malware. |
 | **Symlinks planted by a torrent** | Writes use `O_NOFOLLOW`; symlinks in the download are removed and reported. |
 
 ## Known limitations
@@ -145,12 +145,18 @@ The main window shows **downloads**, not file lists:
   the job; Stop cancels it. *More ▾ → Quarantine…* lists every quarantined file
   with the reason, and can restore (without execute permission) or delete it.
   CLI: `torrentguard quarantine <dir> [--recursive] [--restore NAME|#]
-  [--delete NAME|#] [--restore-all|--delete-all]`.
-* **Scans report findings, they don't "fail".** *Scan folder*, or **More ▾ →
-  Scan selected** for one finished download, runs in the background. The job
-  records how many dangerous/caution files were found and where the JSON report
-  is; a scan that finds dangers is a completed scan, not an error, and sends a
-  notification. **More ▾ → Open scan report** opens the report.
+  [--restore-clean] [--delete NAME|#] [--restore-all|--delete-all]`.
+* **Scans are real malware scans, not type guessing.** ClamAV inspects the
+  actual bytes (batched, with an EICAR self-test each run). Anything it flags is
+  malware and gets quarantined. Files it clears are **safe**, including unknown
+  Xbox/game data extensions (`.rpf`, `.ttpf`) and clean executables — the latter
+  appear as **type warnings**, not danger, and are not quarantined. Structural
+  findings (disguised file, symlink, setuid, malicious archive/PDF actions)
+  stay dangerous. If ClamAV is missing or its self-test fails, the old
+  type-based rules apply and the scan is marked amber. **More ▾ → Quarantine…
+  → Restore clean** brings back files that ClamAV explicitly cleared.
+  *Scan folder* / **Scan selected** run in the background, stream
+  progress/findings, and open the report.
 * **Queues, schedules and watch folders.** Settings → Downloads can cap active
   downloads (extras are queued and start automatically), start downloads only on
   AC power or between hours (e.g. `23-7`), and use incremental scans. *More ▾ →
@@ -391,11 +397,16 @@ a system package.)
 
 The whole download is scanned in **one** ClamAV pass (loading 100 MB of
 signatures costs seconds, so batching matters): measured **7.4 s for 41 files**
-versus ~280 s file-by-file. Anything ClamAV flags is quarantined at mode
-`0000`, whatever its name says.
+versus ~280 s file-by-file. Anything ClamAV flags is quarantined at
+mode `0000`. Anything it clears is treated as clean: unknown game-data
+extensions and clean executables are no longer labelled dangerous (executables
+are counted as *type warnings*). Structural findings such as a disguised
+executable still stay dangerous. Each scan runs the EICAR test file through the
+same batch to prove the engine and signatures work; `doctor` also runs it.
 
-If no ClamAV is present the type firewall and quarantine still work; the
-scanner is additive. Set `TORRENTGUARD_DISABLE_CLAMAV=1` to force it off.
+If no ClamAV is present — or the EICAR self-test fails — the type-based rules
+apply as a fail-closed fallback, and the scan result is marked amber. Set
+`TORRENTGUARD_DISABLE_CLAMAV=1` to force the fallback.
 
 ---
 

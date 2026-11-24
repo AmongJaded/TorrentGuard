@@ -741,7 +741,42 @@ round-trip. Full suite: **219 tests pass**.
 
 Full suite: **235 tests pass**.
 
-## 22. Incident during verification
+## 22. Real malware scanning: content beats extension
+
+The scanner was using a real ClamAV pass, but the **verdict** still came from
+type rules: a 226-file scan had `clamav: clean` for every file, yet 32 clean
+DLLs were quarantined as `danger` and 174 Xbox data files (`.rpf`/`.ttpf`) were
+warned as “unknown → caution”. That is the “random files” behaviour.
+
+Changes:
+
+* **ClamAV is the authority for content.** When a file is scanned and ClamAV
+  reports it clean, type/unknown heuristics are cleared: the risk becomes
+  `safe`, unknown game data is accepted, and a clean executable/script is
+  recorded as `type_warning=True` (shown as a type warning, never quarantined).
+  Structural findings (disguised content, symlink, setuid, archive payloads,
+  PDF JavaScript/actions) stay `danger` regardless of ClamAV.
+* **EICAR self-test** runs inside the same ClamAV batch on every scan; the
+  report records `clamav_verified`. If the engine/database cannot detect
+  EICAR, ClamAV results are discarded and the type rules apply (fail-closed);
+  the scan is shown amber with a visible problem. `doctor` runs the same test.
+* **Cache version 2**: old incremental entries contain the old heuristic
+  verdicts, so they are rejected and the files are rescanned rather than
+  reusing “danger from extension”.
+* **Restore clean**: `guard.restore_clean_quarantine()`, CLI
+  `quarantine --restore-clean`, and the GUI button restore files ClamAV
+  explicitly cleared (structural findings excluded, mode 0600). The 42 old
+  quarantine entries from the 226-file scan are all ClamAV-clean; the GUI now
+  labels them `clean` instead of `danger`.
+
+Evidence: a real scan of a temp folder containing a clean DLL, `.rpf` data and
+EICAR reports `danger 1 / type warnings 1 / ClamAV used, self-test ok`; the
+clean DLL and unknown `.rpf` remain, EICAR is quarantined. Guard tests cover
+clean executable/unknown files, structural overrides, real ClamAV+EICAR,
+cache-version rejection and restore-clean. **249 tests pass**; screenshot of
+the clean scan shows `0 malware · 32 type warnings · ClamAV self-test ok`.
+
+## 23. Incident during verification
 
 While cleaning up the headless test compositor, a pattern-match killed the
 desktop session's own `kwin_wayland`/`Xwayland` instead of only the test ones.

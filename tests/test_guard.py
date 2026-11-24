@@ -5,6 +5,7 @@ import tempfile
 import time
 import unittest
 import zipfile
+from unittest import mock
 
 from torrentguard import guard
 from torrentguard.guard import (Policy, delete_quarantine, list_quarantine,
@@ -137,12 +138,58 @@ class TestClamAV(unittest.TestCase):
         self.assertEqual(verdict.risk, int(Risk.DANGER))
         self.assertTrue(any("ClamAV detected" in r for r in verdict.reasons))
 
+    def test_clean_executable_is_type_warning_not_danger(self):
+        exe = os.path.join(self.tmp, "clean.exe")
+        write(exe, b"MZ" + b"\x00" * 500)
+        v = scan_file(exe, "clean.exe", Policy(), clamav_note="clean")
+        self.assertEqual(v.risk, int(Risk.SAFE))
+        self.assertTrue(v.type_warning)
+        self.assertTrue(any("no malware" in r for r in v.reasons))
+
+    def test_clean_unknown_extension_is_safe(self):
+        data = os.path.join(self.tmp, "data.rpf")
+        write(data, b"\x00\x01" * 500)
+        v = scan_file(data, "data.rpf", Policy(), clamav_note="clean")
+        self.assertEqual(v.risk, int(Risk.SAFE))
+        self.assertFalse(v.type_warning)
+
+    def test_clean_does_not_clear_structural_findings(self):
+        disguised = os.path.join(self.tmp, "movie.mkv")
+        write(disguised, b"MZ" + b"\x00" * 500)
+        v = scan_file(disguised, "movie.mkv", Policy(), clamav_note="clean")
+        self.assertEqual(v.risk, int(Risk.DANGER))
+        self.assertTrue(any("disguised" in r for r in v.reasons))
+
     def test_clean_result(self):
         clean = os.path.join(self.tmp, "cleanclam")
         write(clean, b"#!/bin/sh\nexit 0\n", 0o755)
         v = scan_file(self.target, "suspect.txt", Policy(), clamscan=clean)
         self.assertEqual(v.clamav, "clean")
         self.assertEqual(v.risk, int(Risk.SAFE))
+
+
+class TestRealClamAV(unittest.TestCase):
+    def test_engine_detects_eicar_and_clears_clean_files(self):
+        with mock.patch.dict(
+                os.environ, {"TORRENTGUARD_DISABLE_CLAMAV": ""}):
+            clam = guard.find_clamscan()
+        if not clam:
+            self.skipTest("ClamAV not installed")
+        root = tempfile.mkdtemp(prefix="tg-real-scan-")
+        write(os.path.join(root, "clean.dll"), b"MZ" + b"\x00" * 2000)
+        write(os.path.join(root, "data.rpf"), os.urandom(3000))
+        write(os.path.join(root, "eicar.com"), guard.EICAR_BYTES)
+        with mock.patch.dict(os.environ,
+                                      {"TORRENTGUARD_DISABLE_CLAMAV": ""}):
+            report = scan_download(root, None, policy=Policy())
+        self.assertTrue(report.clamav_used)
+        self.assertTrue(report.clamav_verified)
+        self.assertEqual([v.relpath for v in report.dangerous],
+                         ["eicar.com"])
+        self.assertEqual(report.type_warnings, 1)
+        self.assertTrue(os.path.isfile(os.path.join(root, "clean.dll")))
+        self.assertTrue(os.path.isfile(os.path.join(root, "data.rpf")))
+        self.assertFalse(os.path.exists(os.path.join(root, "eicar.com")))
 
 
 class TestScanDownload(unittest.TestCase):
@@ -204,6 +251,20 @@ class TestScanDownload(unittest.TestCase):
         self.assertNotIn("notes.txt", cached)
         self.assertEqual(second.cached, len(cached))
         self.assertTrue(os.path.isfile(guard._cache_path(self.root)))
+
+    def test_old_scan_cache_version_is_rejected(self):
+        first = scan_download(self.root, None, policy=Policy())
+        self.assertEqual(first.cached, 0)
+        cache_path = guard._cache_path(self.root)
+        with open(cache_path, encoding="utf-8") as fh:
+            cache = json.load(fh)
+        self.assertEqual(cache.get("__version__"), guard.SCAN_CACHE_VERSION)
+        cache["__version__"] = 1
+        with open(cache_path, "w", encoding="utf-8") as fh:
+            json.dump(cache, fh)
+        again = scan_download(self.root, None, policy=Policy(),
+                              incremental=True)
+        self.assertEqual(again.cached, 0)
 
     def test_quarantine_list_restore_and_delete(self):
         scan_download(self.root, None, policy=Policy())
@@ -268,6 +329,32 @@ class TestScanDownload(unittest.TestCase):
                                policy=Policy(quarantine_caution=True))
         pdf = [v for v in report.verdicts if v.relpath == "doc.pdf"][0]
         self.assertEqual(pdf.action, "quarantine")
+
+
+class TestRestoreCleanQuarantine(unittest.TestCase):
+    def test_restores_only_clamav_clean_entries(self):
+        root = tempfile.mkdtemp(prefix="tg-restore-clean-")
+        clean = write(os.path.join(root, "clean.dll"), b"MZ" + b"x" * 200)
+        bad = write(os.path.join(root, "bad.mkv"), b"MZ" + b"y" * 200)
+        clean_verdict = guard.Verdict(
+            relpath="clean.dll", size=os.path.getsize(clean), risk=2,
+            kind="executable", name_risk=2, content_risk=2,
+            reasons=[".dll files execute or auto-run on open"],
+            clamav="clean", type_warning=True, mode=0o644)
+        structural = guard.Verdict(
+            relpath="bad.mkv", size=os.path.getsize(bad), risk=2,
+            kind="executable", name_risk=0, content_risk=2,
+            reasons=["disguised file: named .mkv but contains an executable"],
+            clamav="clean", mode=0o644)
+        guard.apply_policy(root, clean_verdict, clean, Policy())
+        guard.apply_policy(root, structural, bad, Policy())
+        restored, failures = guard.restore_clean_quarantine(root)
+        self.assertEqual(restored, 1)
+        self.assertTrue(os.path.isfile(os.path.join(root, "clean.dll")))
+        self.assertEqual(oct(os.stat(os.path.join(root, "clean.dll")).st_mode
+                             & 0o777), "0o600")
+        self.assertFalse(os.path.exists(os.path.join(root, "bad.mkv")))
+        self.assertEqual(len(failures), 1)
 
 
 if __name__ == "__main__":

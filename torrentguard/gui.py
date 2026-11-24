@@ -617,6 +617,7 @@ class TorrentGuardGUI:
             dangerous = int(job.get("dangerous", 0) or 0)
             caution = int(job.get("caution", 0) or 0)
             done, total = job.get("files_done"), job.get("files_total")
+            type_warnings = int(job.get("type_warnings", 0) or 0)
             if status == "running":
                 text = "scanning"
                 if total:
@@ -625,9 +626,17 @@ class TorrentGuardGUI:
                     text += f" · {job['current'].split('/')[-1][:60]}"
                 text += f" · {dangerous} dangerous, {caution} caution so far"
             elif status == "done":
-                text = f"scan finished — {dangerous} dangerous · {caution} caution"
+                text = f"scan finished — {dangerous} malware"
+                if type_warnings:
+                    text += f" · {type_warnings} type warning(s)"
+                if caution:
+                    text += f" · {caution} caution"
+                if job.get("clamav_used") is False:
+                    text += " · ClamAV unavailable (type rules only)"
+                elif job.get("clamav_verified"):
+                    text += " · ClamAV self-test ok"
                 if job.get("scan_errors"):
-                    text += f" · {job['scan_errors']} read error(s)"
+                    text += f" · {job['scan_errors']} problem(s)"
                 if job.get("report"):
                     text += " · report saved"
             elif status == "error":
@@ -701,6 +710,9 @@ class TorrentGuardGUI:
         colour = (BAD if status in ("error", "failed") else
                   BAD if kind == "scan" and status == "done"
                   and int(job.get("dangerous", 0) or 0) else
+                  WARN if kind == "scan" and status == "done"
+                  and (job.get("clamav_used") is False
+                       or int(job.get("scan_errors", 0) or 0)) else
                   BAD if kind == "verify" and status == "done"
                   and int(job.get("missing_pieces", 0) or 0) else
                   OK if status == "done" else
@@ -713,6 +725,10 @@ class TorrentGuardGUI:
         elif (kind == "scan" and status == "done"
               and int(job.get("dangerous", 0) or 0)):
             bar_style = "Bad.Horizontal.TProgressbar"
+        elif (kind == "scan" and status == "done"
+              and (job.get("clamav_used") is False
+                   or int(job.get("scan_errors", 0) or 0))):
+            bar_style = "Wait.Horizontal.TProgressbar"
         elif (kind == "verify" and status == "done"
               and int(job.get("missing_pieces", 0) or 0)):
             bar_style = "Bad.Horizontal.TProgressbar"
@@ -1355,12 +1371,13 @@ class QuarantineDialog(tk.Toplevel):
 
         wrap = ttk.Frame(self, style="Panel.TFrame", padding=(12, 8))
         wrap.pack(fill="both", expand=True)
-        columns = ("risk", "file", "reason", "size")
+        columns = ("risk", "file", "scan", "reason", "size")
         self.tree = ttk.Treeview(wrap, columns=columns, show="headings")
-        for col, label, width in (("risk", "Risk", 76),
-                                  ("file", "Original file", 480),
-                                  ("reason", "Why", 230),
-                                  ("size", "Size", 84)):
+        for col, label, width in (("risk", "Risk", 68),
+                                  ("file", "Original file", 360),
+                                  ("scan", "ClamAV", 120),
+                                  ("reason", "Why", 200),
+                                  ("size", "Size", 72)):
             self.tree.heading(col, text=label)
             self.tree.column(col, width=width, anchor="w")
         scroll = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
@@ -1379,6 +1396,8 @@ class QuarantineDialog(tk.Toplevel):
         ttk.Button(foot, text="Close", command=self.destroy).pack(side="right")
         ttk.Button(foot, text="Refresh",
                    command=self._refresh).pack(side="right", padx=6)
+        ttk.Button(foot, text="Restore clean",
+                   command=self._restore_clean).pack(side="right", padx=6)
         ttk.Button(foot, text="Delete", command=self._delete).pack(
             side="right", padx=6)
         ttk.Button(foot, text="Restore", style="Accent.TButton",
@@ -1393,10 +1412,14 @@ class QuarantineDialog(tk.Toplevel):
             self.status.configure(text=f"cannot read quarantine: {exc}")
         self.tree.delete(*self.tree.get_children())
         for index, entry in enumerate(self.entries):
-            tag = ("danger" if entry.risk >= 2 else
+            clean = entry.clamav == "clean"
+            label = "clean" if clean else entry.risk_label
+            tag = ("caution" if clean else
+                   "danger" if entry.risk >= 2 else
                    "caution" if entry.risk == 1 else "gone")
             self.tree.insert("", "end", iid=str(index), tags=(tag,),
-                             values=(entry.risk_label, entry.relpath,
+                             values=(label, entry.relpath,
+                                     entry.clamav or "not scanned",
                                      "; ".join(entry.reasons)[:120],
                                      human(entry.size) if entry.has_file else "—"))
         self.status.configure(
@@ -1415,6 +1438,28 @@ class QuarantineDialog(tk.Toplevel):
             return None
         index = int(selection[0])
         return self.entries[index] if 0 <= index < len(self.entries) else None
+
+    def _restore_clean(self) -> None:
+        clean = [e for e in self.entries if e.clamav == "clean"
+                 and e.has_file]
+        if not clean:
+            messagebox.showinfo("Quarantine",
+                                "No ClamAV-clean files are quarantined.")
+            return
+        if not messagebox.askyesno(
+                "Restore ClamAV-clean files",
+                f"Restore {len(clean)} file(s) that ClamAV explicitly "
+                f"reported clean?\n\nStructural findings stay quarantined; "
+                f"restored files have no execute permission."):
+            return
+        restored, failures = guard.restore_clean_quarantine(
+            self.root_dir, recursive=True)
+        message = f"Restored {restored} file(s)."
+        if failures:
+            message += f"\n\nKept: {len(failures)}"
+        messagebox.showinfo("Quarantine", message)
+        self.state.log(f"restored {restored} ClamAV-clean file(s)")
+        self._refresh()
 
     def _restore(self) -> None:
         entry = self._selected()

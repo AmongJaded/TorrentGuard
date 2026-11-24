@@ -84,6 +84,7 @@ class Verdict:
     clamav: str = ""                   # "", "clean", "infected: Name"
     mode: int = 0
     cached: bool = False               # verdict reused from the scan cache
+    type_warning: bool = False         # executable/script type, ClamAV clean
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -101,6 +102,8 @@ class ScanReport:
     clamav_used: bool = False
     report_path: str = ""
     cached: int = 0
+    clamav_verified: bool = False
+    type_warnings: int = 0
 
     @property
     def dangerous(self) -> list[Verdict]:
@@ -122,8 +125,10 @@ class ScanReport:
             f"caution      : {len(self.cautionary)}",
             f"danger       : {len(self.dangerous)}",
             f"quarantined  : {len(self.quarantined)}",
+            f"type warnings: {self.type_warnings}",
             f"cached       : {self.cached}",
-            f"clamav       : {'used' if self.clamav_used else 'not available'}",
+            f"clamav       : "
+            f"{'used, self-test ok' if self.clamav_used and self.clamav_verified else 'not available'}",
         ]
         for v in self.verdicts:
             if v.risk == 0 and v.action == "keep":
@@ -147,6 +152,9 @@ class ScanReport:
             "started": self.started,
             "finished": time.time(),
             "clamav_used": self.clamav_used,
+            "clamav_verified": self.clamav_verified,
+            "cached": self.cached,
+            "type_warnings": self.type_warnings,
             "verdicts": [v.to_dict() for v in self.verdicts],
             "errors": self.errors,
         }
@@ -437,10 +445,26 @@ def scan_file(path: str, relpath: str, policy: Policy, *,
         clam_note = clamav_note
     elif clamscan and size > 0:
         clam_note = _clamav_scan(path, clamscan, policy.clamav_timeout)
+    type_warning = False
     if clam_note.startswith("infected"):
         risk = Risk.DANGER
         escalate = True
         findings.append(f"ClamAV detected {clam_note.split(':', 1)[-1].strip()}")
+    elif clam_note == "clean" and not escalate:
+        # A real content scan is the authority for malware.  Type-based and
+        # "unknown extension" rules are advisory once ClamAV has looked at
+        # the bytes; only structural findings (disguised file, setuid, archive
+        # payloads, PDF actions, symlink) keep their danger rating.
+        type_warning = (name_assessment.kind in ("executable", "script")
+                        or content_assessment.kind in ("executable", "script"))
+        if risk >= Risk.CAUTION:
+            if type_warning:
+                findings.append("executable/script type — ClamAV found no "
+                                "malware; flagged as a type warning")
+            else:
+                findings.append("unrecognised extension — ClamAV found no "
+                                "malware in the content")
+        risk = Risk.SAFE
 
     verdict = Verdict(
         relpath=relpath, size=size, risk=int(risk),
@@ -448,7 +472,7 @@ def scan_file(path: str, relpath: str, policy: Policy, *,
         else name_assessment.kind,
         name_risk=int(name_assessment.risk), content_risk=int(content_assessment.risk),
         reasons=findings, sha256=_sha256(path) if size <= HASH_LIMIT else "",
-        clamav=clam_note, mode=mode,
+        clamav=clam_note, mode=mode, type_warning=type_warning,
     )
     return verdict
 
@@ -542,6 +566,8 @@ class QuarantineEntry:
     reasons: list[str]
     size: int
     has_file: bool
+    clamav: str = ""
+    type_warning: bool = False
 
     @property
     def risk_label(self) -> str:
@@ -589,6 +615,8 @@ def list_quarantine(root: str, recursive: bool = False) -> list[QuarantineEntry]
                 reasons=list(data.get("reasons") or []),
                 size=os.path.getsize(path) if os.path.isfile(path) else 0,
                 has_file=os.path.isfile(path),
+                clamav=str(data.get("clamav") or ""),
+                type_warning=bool(data.get("type_warning", False)),
             ))
         for name in names:
             if name.endswith(".json") and name[:-5] not in seen:
@@ -603,7 +631,9 @@ def list_quarantine(root: str, recursive: bool = False) -> list[QuarantineEntry]
                     relpath=str(data.get("relpath") or name[:-5]),
                     risk=int(data.get("risk", 2)),
                     reasons=list(data.get("reasons") or []),
-                    size=0, has_file=False))
+                    size=0, has_file=False,
+                    clamav=str(data.get("clamav") or ""),
+                    type_warning=bool(data.get("type_warning", False))))
     return entries
 
 
@@ -644,6 +674,38 @@ def restore_quarantine(root: str, name: str) -> tuple[bool, str]:
     return True, relpath
 
 
+def _looks_structural(reasons: list[str]) -> bool:
+    markers = ("disguised", "symlink", "setuid", "setgid", "not a regular",
+               "archive", "embedded", "PDF", "JavaScript", "can launch",
+               "runs an action")
+    text = " ".join(reasons).lower()
+    return any(marker.lower() in text for marker in markers)
+
+
+def restore_clean_quarantine(root: str, recursive: bool = False
+                             ) -> tuple[int, list[str]]:
+    """Restore quarantined files that ClamAV explicitly reported clean.
+
+    Structural findings (disguise, symlinks, archive payloads, PDF actions)
+    are not restored by this convenience action; they need a deliberate
+    per-file restore.
+    """
+    restored = 0
+    failures: list[str] = []
+    for entry in list_quarantine(root, recursive=recursive):
+        if entry.clamav != "clean" or not entry.has_file:
+            continue
+        if _looks_structural(entry.reasons):
+            failures.append(f"{entry.relpath}: structural finding kept")
+            continue
+        ok, message = restore_quarantine(entry.root, entry.name)
+        if ok:
+            restored += 1
+        else:
+            failures.append(f"{entry.relpath}: {message}")
+    return restored, failures
+
+
 def delete_quarantine(root: str, name: str) -> tuple[bool, str]:
     if not name or os.path.basename(name) != name or name in (".", ".."):
         return False, "invalid quarantine name"
@@ -668,6 +730,7 @@ def delete_quarantine(root: str, name: str) -> tuple[bool, str]:
 
 
 SCAN_CACHE_FILE = "scan-cache.json"
+SCAN_CACHE_VERSION = 2
 
 
 def _cache_path(root: str) -> str:
@@ -678,9 +741,14 @@ def _load_cache(root: str) -> dict:
     try:
         with open(_cache_path(root), encoding="utf-8") as fh:
             data = json.load(fh)
-        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+    if not isinstance(data, dict):
+        return {}
+    if data.get("__version__") != SCAN_CACHE_VERSION:
+        return {}            # old heuristics: force a real re-scan
+    data.pop("__version__", None)
+    return data
 
 
 def _save_cache(root: str, cache: dict) -> None:
@@ -689,12 +757,40 @@ def _save_cache(root: str, cache: dict) -> None:
         os.makedirs(rdir, mode=0o700, exist_ok=True)
         path = _cache_path(root)
         tmp = path + ".tmp"
+        payload = dict(cache)
+        payload["__version__"] = SCAN_CACHE_VERSION
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(cache, fh, indent=2)
+            json.dump(payload, fh, indent=2)
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
     except OSError:
         pass
+
+
+EICAR_BYTES = (b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-"
+               b"TEST-FILE!$H+H*")
+
+
+def _write_eicar() -> str:
+    import tempfile
+    fd, path = tempfile.mkstemp(prefix="tg-eicar-", suffix=".com")
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(EICAR_BYTES)
+    os.chmod(path, 0o600)
+    return path
+
+
+def clamav_self_test(clamscan: str, timeout: float = 30.0) -> tuple[bool, str]:
+    """Prove the engine + database detect a known test file (EICAR)."""
+    path = _write_eicar()
+    try:
+        note = _clamav_scan(path, clamscan, timeout)
+        return note.startswith("infected"), note
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
 
 def scan_download(root: str, meta: MetaInfo | None = None, *,
@@ -705,6 +801,7 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
     report = ScanReport(root=root, torrent=meta.name if meta else "")
     clamscan = policy.effective_clamav()
     report.clamav_used = bool(clamscan)
+    eicar_path = _write_eicar() if clamscan else ""
 
     entries: list[tuple[str, str]] = []
     if meta is not None:
@@ -740,8 +837,26 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
     if clamscan:
         regular = [p for p, _ in entries if os.path.isfile(p)
                    and not os.path.islink(p) and p not in skipped]
-        if regular:
-            clam_notes = clamav_scan_paths(regular, clamscan, policy.clamav_timeout)
+        batch = regular + ([eicar_path] if eicar_path else [])
+        if batch:
+            clam_notes = clamav_scan_paths(batch, clamscan,
+                                           policy.clamav_timeout)
+        if eicar_path:
+            note = clam_notes.pop(os.path.abspath(eicar_path), "")
+            report.clamav_verified = note.startswith("infected")
+            if not report.clamav_verified:
+                report.errors.append(
+                    "ClamAV self-test failed ("
+                    + (note or "EICAR not detected")
+                    + "); falling back to type rules only")
+                clamscan = None
+                clam_notes = {}
+                report.clamav_used = False
+            try:
+                os.unlink(eicar_path)
+            except OSError:
+                pass
+            eicar_path = ""
     new_cache: dict[str, dict] = {}
     total = len(entries)
     for index, (path, relpath) in enumerate(entries):
@@ -752,14 +867,18 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
                 risk=int(info.get("risk", 0)), kind=info.get("kind", "cached"),
                 name_risk=0, content_risk=0,
                 reasons=["unchanged since last scan (cached)"],
-                mode=int(info.get("mode", 0)), cached=True)
+                mode=int(info.get("mode", 0)), cached=True,
+                type_warning=bool(info.get("type_warning", False)))
             report.cached += 1
+            if verdict.type_warning:
+                report.type_warnings += 1
             try:
                 st = os.lstat(path)
                 new_cache[relpath] = {
                     "size": st.st_size, "mtime_ns": st.st_mtime_ns,
                     "risk": verdict.risk, "kind": verdict.kind,
                     "mode": verdict.mode,
+                    "type_warning": verdict.type_warning,
                 }
             except OSError:
                 pass
@@ -775,9 +894,12 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
                         "size": st.st_size, "mtime_ns": st.st_mtime_ns,
                         "risk": verdict.risk, "kind": verdict.kind,
                         "mode": verdict.mode,
+                        "type_warning": verdict.type_warning,
                     }
             except OSError:
                 pass
+        if verdict.type_warning:
+            report.type_warnings += 1
         report.verdicts.append(verdict)
         if progress is not None:
             try:
@@ -785,6 +907,11 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
             except Exception:
                 pass
 
+    if eicar_path:
+        try:
+            os.unlink(eicar_path)
+        except OSError:
+            pass
     _save_cache(root, new_cache)
     report.report_path = _write_report(root, report)
     return report

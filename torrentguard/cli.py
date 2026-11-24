@@ -554,15 +554,24 @@ def cmd_scan(args: argparse.Namespace) -> int:
             current="",
             dangerous=len(report.dangerous),
             caution=len(report.cautionary),
+            type_warnings=report.type_warnings,
+            clamav_used=report.clamav_used,
+            clamav_verified=report.clamav_verified,
             scan_errors=len(report.errors),
             report=report.report_path,
         )
         if report.dangerous:
             from .notify import notify
             notify("TorrentGuard",
-                   f"scan: {len(report.dangerous)} dangerous, "
-                   f"{len(report.cautionary)} caution file(s)",
+                   f"scan: {len(report.dangerous)} malware finding(s), "
+                   f"{report.type_warnings} type warning(s)",
                    path=target, label="Open folder")
+        elif report.errors:
+            from .notify import notify
+            notify("TorrentGuard",
+                   "scan finished with a ClamAV problem — see the scan "
+                   "report (type rules only)", path=target,
+                   label="Open folder")
     return 2 if report.dangerous else 0
 
 
@@ -687,6 +696,14 @@ def cmd_quarantine(args: argparse.Namespace) -> int:
                 return entry
         return None
 
+    if args.restore_clean:
+        restored, failures = guard.restore_clean_quarantine(
+            root, recursive=args.recursive)
+        print(f"  restored {restored} ClamAV-clean file(s)")
+        for failure in failures:
+            print(f"  kept: {failure}", file=sys.stderr)
+        return 0 if not failures else 1
+
     if args.restore or args.delete:
         entry = resolve(args.restore or args.delete)
         if entry is None:
@@ -722,7 +739,8 @@ def cmd_quarantine(args: argparse.Namespace) -> int:
         return 0
     print(f"  {'#':>2} {'risk':8} {'size':>9}  file")
     for number, entry in enumerate(entries, start=1):
-        print(f"  {number:>2} {entry.risk_label:8} {entry.size:>9}  "
+        label = "clean" if entry.clamav == "clean" else entry.risk_label
+        print(f"  {number:>2} {label:8} {entry.size:>9}  "
               f"{entry.relpath}")
         if entry.reasons:
             print(f"     {entry.reasons[0]}")
@@ -974,8 +992,14 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     checks.append(("python", True, sys.version.split()[0]))
     checks.append(("tkinter (GUI)", _has_tk(), ""))
     clam = guard.find_clamscan()
-    checks.append(("ClamAV engine", bool(clam), clam or "not found — heuristic "
-                   "scan only (see tools/install_clamav.sh)"))
+    if clam:
+        verified, detail = guard.clamav_self_test(clam)
+        checks.append(("ClamAV engine", bool(clam), clam))
+        checks.append(("ClamAV self-test", verified,
+                       detail or "EICAR test file was not detected"))
+    else:
+        checks.append(("ClamAV engine", False, "not found — type rules only "
+                       "(see tools/install_clamav.sh)"))
     try:
         ifaces = netshield.interfaces()
         default = next((i.name for i in ifaces if i.default), "-")
@@ -1137,6 +1161,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="also find quarantine folders in subfolders")
     p_q.add_argument("--restore", default="", metavar="NAME|#")
     p_q.add_argument("--delete", default="", metavar="NAME|#")
+    p_q.add_argument("--restore-clean", action="store_true",
+                     help="restore files ClamAV explicitly reported clean")
     p_q.add_argument("--restore-all", action="store_true")
     p_q.add_argument("--delete-all", action="store_true")
     p_q.add_argument("--json", action="store_true")
