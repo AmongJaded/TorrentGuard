@@ -21,9 +21,9 @@ import signal
 import subprocess
 import time
 
-__all__ = ["state_dir", "spawn", "list_jobs", "load", "update", "stop",
-           "refresh", "log_path", "new_id", "remove", "pause", "resume",
-           "restart"]
+__all__ = ["state_dir", "spawn", "enqueue", "start_queued", "list_jobs",
+           "load", "update", "stop", "refresh", "log_path", "new_id", "remove",
+           "pause", "resume", "restart"]
 
 STATE_DIR = os.path.join(os.path.expanduser("~"), ".local", "state", "torrentguard")
 JOBS_DIR = os.path.join(STATE_DIR, "jobs")
@@ -61,6 +61,35 @@ def new_id(kind: str, label: str) -> str:
 
 
 _new_id = new_id
+
+
+def enqueue(argv: list[str], *, kind: str = "download", label: str = "",
+            extra: dict | None = None, job_id: str = "") -> dict:
+    """Record a job as queued; start_queued() launches it later."""
+    _ensure()
+    job_id = job_id or new_id(kind, label)
+    job = {
+        "id": job_id, "kind": kind, "label": label or os.path.basename(argv[0]),
+        "pid": 0, "started": time.time(), "status": "queued",
+        "log": log_path(job_id), "status_path": "", "argv": list(argv),
+    }
+    job.update(extra or {})
+    _write(job)
+    return job
+
+
+def start_queued(job_id: str) -> dict | None:
+    job = load(job_id)
+    if job is None or job.get("status") != "queued":
+        return None
+    base = {"id", "kind", "label", "pid", "started", "status", "log",
+            "status_path", "argv", "updated"}
+    extra = {key: value for key, value in job.items() if key not in base}
+    return spawn(list(job.get("argv") or []),
+                 kind=job.get("kind", "download"),
+                 label=job.get("label", ""),
+                 status_path=job.get("status_path", ""),
+                 extra=extra, job_id=job_id)
 
 
 def spawn(argv: list[str], *, kind: str, label: str,
@@ -267,14 +296,15 @@ def list_jobs(active_only: bool = False, keep_finished: float = 3600.0) -> list[
             continue
         job = refresh(job)
         age = now - job.get("updated", job.get("started", now))
-        if (job.get("status") not in ("running", "paused")
+        if (job.get("status") not in ("running", "paused", "queued")
                 and age > keep_finished):
             try:
                 os.unlink(_path(job["id"]))
             except OSError:
                 pass
             continue
-        if active_only and job.get("status") not in ("running", "paused"):
+        if active_only and job.get("status") not in ("running", "paused",
+                                                     "queued"):
             continue
         jobs.append(job)
     jobs.sort(key=lambda j: j.get("started", 0), reverse=True)

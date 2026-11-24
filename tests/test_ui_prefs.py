@@ -63,6 +63,18 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(loaded.max_download_kbps, 0.0)
         self.assertEqual(loaded.theme, "daylight")
 
+    def test_settings_export_import(self):
+        state = AppState(Settings(theme="nord", max_download_kbps=10))
+        self.assertTrue(state.save_settings())
+        out = os.path.join(self.tmp, "export.json")
+        self.assertTrue(state.export_settings(out))
+        state.settings.theme = "daylight"
+        state.settings.max_download_kbps = 99
+        state.save_settings()
+        self.assertTrue(state.import_settings(out))
+        self.assertEqual(state.settings.theme, "nord")
+        self.assertEqual(state.settings.max_download_kbps, 10)
+
     def test_appstate_persists_theme(self):
         state = AppState(Settings(theme="graphite"))
         state.settings.max_upload_kbps = 42.0
@@ -104,8 +116,10 @@ class TestJobsSurviveRestart(unittest.TestCase):
     def test_settings_roundtrip_every_field(self):
         settings = Settings(
             theme="daylight", max_download_kbps=111, max_upload_kbps=22,
+            max_active_downloads=3, only_on_ac=True, night="23-7",
             sandbox_downloads=True, sandbox_uploads=False, notify=False,
-            safe_mode=False, scan_after=False, quarantine_caution=True,
+            safe_mode=False, scan_after=False, incremental_scan=True,
+            quarantine_caution=True,
             magnet_timeout=77.0, vpn_iface="wg0", require_vpn=True,
             download_dir="/tmp/somewhere", window_geometry="1200x700+20+30")
         saved = config.save(config.settings_dict(settings))
@@ -113,7 +127,8 @@ class TestJobsSurviveRestart(unittest.TestCase):
         loaded = config.apply_dict(Settings(), config.load())
         for field in ("theme", "max_download_kbps", "max_upload_kbps",
                       "sandbox_downloads", "sandbox_uploads", "notify",
-                      "safe_mode", "scan_after", "quarantine_caution",
+                      "safe_mode", "scan_after", "incremental_scan",
+                      "quarantine_caution",
                       "magnet_timeout", "vpn_iface", "require_vpn",
                       "download_dir", "window_geometry"):
             self.assertEqual(getattr(loaded, field, None),

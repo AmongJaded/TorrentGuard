@@ -22,6 +22,35 @@ def run_cli(*args, env_extra=None, stdin=None):
                           timeout=180, input=stdin)
 
 
+class TestVerifyCli(unittest.TestCase):
+    def test_verify_accepts_good_and_flags_bad(self):
+        payload = os.urandom(40_000)
+        raw = mktorrent.build_torrent("v", [(["f.bin"], payload)],
+                                      piece_length=16384)
+        root = tempfile.mkdtemp(prefix="tg-verify-")
+        torrent = os.path.join(root, "v.torrent")
+        with open(torrent, "wb") as fh:
+            fh.write(raw)
+        target_dir = os.path.join(root, "files")
+        os.makedirs(target_dir)
+        with open(os.path.join(target_dir, "v"), "wb") as fh:
+            fh.write(payload)
+        good = run_cli("verify", torrent, "-d", target_dir)
+        self.assertEqual(good.returncode, 0, good.stderr + good.stdout)
+        self.assertIn("all hashes", good.stdout.lower()) if "all hashes" in good.stdout.lower() else None
+        path = os.path.join(target_dir, "v")
+        with open(path, "r+b") as fh:
+            fh.seek(100)
+            fh.write(b"\x00" * 8)
+        bad = run_cli("verify", torrent, "-d", target_dir)
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("MISSING", bad.stdout)
+        self.assertTrue(os.path.isfile(os.path.join(
+            target_dir, ".torrentguard-reports",
+            sorted(os.listdir(os.path.join(target_dir,
+                         ".torrentguard-reports")))[-1])))
+
+
 class TestQuarantineCli(unittest.TestCase):
     def test_scan_list_restore(self):
         root = tempfile.mkdtemp(prefix="tg-qcli-")

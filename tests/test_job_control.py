@@ -85,6 +85,17 @@ class TestJobControl(unittest.TestCase):
         self.assertNotEqual(restarted["pid"], job["pid"])
         self.assertEqual(jobs.load(job["id"])["status"], "running")
 
+    def test_enqueue_then_start(self):
+        job = jobs.enqueue([sys.executable, "-c", "import time;time.sleep(30)"],
+                           kind="download", label="queued")
+        self.ids.append(job["id"])
+        self.assertEqual(job["status"], "queued")
+        self.assertIn(job["id"], [j["id"] for j in jobs.list_jobs(active_only=True)])
+        started = jobs.start_queued(job["id"])
+        self.assertIsNotNone(started)
+        self.assertEqual(started["status"], "running")
+        self.assertGreater(started["pid"], 0)
+
     def test_paused_jobs_are_active(self):
         job = self.sleeper()
         jobs.pause(job["id"])

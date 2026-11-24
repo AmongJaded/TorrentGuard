@@ -84,6 +84,10 @@ class TorrentGuardGUI:
         self._build()
         self.root.after(80, self._fit_columns)
         self.root.bind("<Configure>", self._on_configure)
+        self.root.bind("<Control-o>", lambda _e: self._add_torrent())
+        self.root.bind("<Control-n>", lambda _e: self._paste_magnet())
+        self.root.bind("<Control-comma>", lambda _e: self._open_settings())
+        self.root.bind("<F5>", lambda _e: self._refresh_jobs())
         self.state.log("ready — add a .torrent or paste a magnet link")
         self.root.after(600, self._tick)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -203,9 +207,13 @@ class TorrentGuardGUI:
         for label, command in (("Open folder", self._open_folder),
                                ("Scan selected", self._scan_selected),
                                ("Open scan report", self._open_report_selected),
+                               ("Verify files", self._verify_selected),
                                ("Quarantine…", self._open_quarantine),
                                ("View log", self._open_log_selected),
                                ("Peers…", self._peers_selected),
+                               ("Watch folder", self._watch_folder),
+                               ("Pause all", self._pause_all),
+                               ("Resume all", self._resume_all),
                                ("Delete data + record", self._delete_data_selected),
                                ("Remove record", self._remove_selected),
                                ("Clear finished", self._clear_finished)):
@@ -239,6 +247,7 @@ class TorrentGuardGUI:
         self.tree.tag_configure("error", foreground=BAD)
         self.tree.tag_configure("done", foreground=MUTED)
         self.tree.tag_configure("paused", foreground=WARN)
+        self.tree.tag_configure("queued", foreground=ACCENT)
         self.tree.tag_configure("stopped", foreground=MUTED)
         self.tree.tag_configure("odd", background=_mix(PANEL, PANEL_ALT, 0.45))
         scroll = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
@@ -396,6 +405,7 @@ class TorrentGuardGUI:
 
     def _tick(self) -> None:
         try:
+            self.state.process_queue()
             self._refresh_jobs()
             self._refresh_log()
             if self._dirty:
@@ -472,6 +482,7 @@ class TorrentGuardGUI:
                 status = job.get("status", "?")
                 tag = ("running" if status == "running" else
                        "paused" if status == "paused" else
+                       "queued" if status == "queued" else
                        "error" if status in ("error", "failed") else
                        "done" if status == "done" else "stopped")
                 shown = ("sharing" if job.get("kind") == "seed"
@@ -483,7 +494,7 @@ class TorrentGuardGUI:
                     values=(glyphs.get(job.get("kind"), job.get("kind", "?")),
                             job.get("label", "?"), shown,
                             f"{100.0 if status == 'done' else job.get('percent', 0):.1f}%"
-                            if job.get("kind") in ("download", "scan") else "-",
+                            if job.get("kind") in ("download", "scan", "verify") else "-",
                             f"{human(job.get('rate', 0))}/s"
                             if status == "running"
                             and job.get("kind") == "download" else "-",
@@ -504,8 +515,10 @@ class TorrentGuardGUI:
                 self.tree.selection_set(fetched[0]["id"])
         running = sum(1 for job in fetched if job.get("status") == "running")
         paused = sum(1 for job in fetched if job.get("status") == "paused")
+        queued = sum(1 for job in fetched if job.get("status") == "queued")
         self.active_label.configure(
-            text=f"{running} running · {paused} paused · {len(fetched)} total")
+            text=f"{running} running · {paused} paused · "
+                 f"{queued} queued · {len(fetched)} total")
         self._refresh_details()
 
     def _selected_job(self) -> dict | None:
@@ -544,7 +557,38 @@ class TorrentGuardGUI:
         self.job_title.configure(
             text=f"{job.get('label', '?')}   ·   "
                  f"{'sharing' if kind == 'seed' and status == 'running' else 'complete' if status == 'done' else status}")
-        if kind == "scan":
+        if kind == "watch":
+            text = ("watching for .torrent/.magnet files — drop a file into "
+                    "the download folder" if status == "running"
+                    else f"watcher {status}")
+            for _frame, value in (self.card_speed, self.card_peers,
+                                  self.card_downloaded, self.card_eta):
+                value.configure(text="—")
+            percent = 0.0
+        elif kind == "verify":
+            verified = int(job.get("verified_files", 0) or 0)
+            total_files = int(job.get("total_files", 0) or 0)
+            missing = int(job.get("missing_pieces", 0) or 0)
+            if status == "running":
+                text = (f"verifying — {job.get('percent', 0):.1f}% "
+                        f"({job.get('pieces', '')})")
+            elif status == "done":
+                text = (f"verified {verified}/{total_files} file(s) — "
+                        + ("all hashes match" if not missing
+                           else f"{missing} piece(s) missing or corrupt"))
+                if job.get("report"):
+                    text += " · report saved"
+            elif status == "error":
+                text = f"verify failed: {job.get('error') or 'see the job log'}"
+            else:
+                text = f"verify {status}"
+            for _frame, value in (self.card_speed, self.card_peers,
+                                  self.card_eta):
+                value.configure(text="—")
+            self.card_downloaded[1].configure(
+                text=(f"{verified}/{total_files} files" if total_files else "—"))
+            percent = float(job.get("percent", 0) or 0) if status != "done" else 100.0
+        elif kind == "scan":
             dangerous = int(job.get("dangerous", 0) or 0)
             caution = int(job.get("caution", 0) or 0)
             done, total = job.get("files_done"), job.get("files_total")
@@ -599,6 +643,9 @@ class TorrentGuardGUI:
                            if job.get("files") else ""))
             elif status == "paused":
                 text = "paused — press Resume (or double-click) to continue"
+            elif status == "queued":
+                text = ("queued — starts when an active download finishes "
+                        "(Settings → Downloads)")
             elif status == "stopped":
                 text = ("stopped — press Resume to continue from the last "
                         "saved pieces, or Restart to run it again")
@@ -628,6 +675,8 @@ class TorrentGuardGUI:
         colour = (BAD if status in ("error", "failed") else
                   BAD if kind == "scan" and status == "done"
                   and int(job.get("dangerous", 0) or 0) else
+                  BAD if kind == "verify" and status == "done"
+                  and int(job.get("missing_pieces", 0) or 0) else
                   OK if status == "done" else
                   WARN if status in ("paused",) else
                   WARN if (kind == "download" and peers == 0
@@ -638,7 +687,10 @@ class TorrentGuardGUI:
         elif (kind == "scan" and status == "done"
               and int(job.get("dangerous", 0) or 0)):
             bar_style = "Bad.Horizontal.TProgressbar"
-        elif status in ("paused", "stopped"):
+        elif (kind == "verify" and status == "done"
+              and int(job.get("missing_pieces", 0) or 0)):
+            bar_style = "Bad.Horizontal.TProgressbar"
+        elif status in ("paused", "stopped", "queued"):
             bar_style = "Wait.Horizontal.TProgressbar"
         elif status == "running" and peers == 0 and kind == "download":
             bar_style = "Wait.Horizontal.TProgressbar"
@@ -835,6 +887,36 @@ class TorrentGuardGUI:
 
     def _open_report_selected(self) -> None:
         self.state.open_report(self._selected_job())
+
+    def _watch_folder(self) -> None:
+        job_id = self.state.watch_folder()
+        self._refresh_jobs()
+        if job_id in self._jobs:
+            self.tree.selection_set(job_id)
+
+    def _pause_all(self) -> None:
+        for job in self.state.jobs():
+            if job.get("status") == "running":
+                self.state.pause_job(job["id"])
+        self._job_sig = ()
+        self._refresh_jobs()
+
+    def _resume_all(self) -> None:
+        for job in self.state.jobs():
+            if job.get("status") == "paused":
+                self.state.resume_job(job["id"])
+        self.state.process_queue()
+        self._job_sig = ()
+        self._refresh_jobs()
+
+    def _verify_selected(self) -> None:
+        job = self._selected_job()
+        if job:
+            job_id = self.state.verify_job(job)
+            if job_id:
+                self._refresh_jobs()
+                if job_id in self._jobs:
+                    self.tree.selection_set(job_id)
 
     def _open_log_selected(self) -> None:
         job = self._selected_job()
@@ -1343,11 +1425,22 @@ class SettingsWindow(tk.Toplevel):
         s.notify = self.notify_var.get()
         s.safe_mode = self.safe_var.get()
         s.scan_after = self.scan_var.get()
+        s.incremental_scan = self.incremental_var.get()
         s.quarantine_caution = self.quarantine_var.get()
         try:
             s.magnet_timeout = max(5.0, float(self.magnet_timeout_var.get() or 40))
         except ValueError:
             s.magnet_timeout = 40.0
+        try:
+            s.max_active_downloads = max(0, min(20, int(self.max_active_var.get() or 0)))
+        except ValueError:
+            s.max_active_downloads = 0
+        s.only_on_ac = self.ac_var.get()
+        night = self.night_var.get().strip()
+        if night and not (("-" in night) and all(
+                part.strip().isdigit() for part in night.split("-", 1))):
+            night = ""
+        s.night = night
         iface = self.vpn_var.get().strip()
         s.vpn_iface = iface or None
         s.require_vpn = self.require_vpn_var.get()
@@ -1386,17 +1479,43 @@ class SettingsWindow(tk.Toplevel):
                         style="Panel.TCheckbutton").grid(row=2, column=0,
                                                          columnspan=2, sticky="w",
                                                          pady=(4, 0))
+        self.incremental_var = tk.BooleanVar(value=s.incremental_scan)
+        ttk.Checkbutton(tab, text="Incremental scans: skip files unchanged "
+                                  "since the last scan", variable=self.incremental_var,
+                        style="Panel.TCheckbutton").grid(
+            row=3, column=0, columnspan=3, sticky="w", pady=(8, 0))
         ttk.Label(tab, text="Magnet metadata timeout", style="Panel.TLabel").grid(
-            row=3, column=0, sticky="w", pady=(14, 0))
+            row=4, column=0, sticky="w", pady=(14, 0))
         self.magnet_timeout_var = tk.StringVar(value=f"{s.magnet_timeout:g}")
         ttk.Entry(tab, textvariable=self.magnet_timeout_var, width=10).grid(
-            row=3, column=1, sticky="w", padx=8, pady=(14, 0))
+            row=4, column=1, sticky="w", padx=8, pady=(14, 0))
         ttk.Label(tab, text="seconds", style="PanelMuted.TLabel").grid(
-            row=3, column=2, sticky="w", pady=(14, 0))
+            row=4, column=2, sticky="w", pady=(14, 0))
+        ttk.Label(tab, text="Max active downloads", style="Panel.TLabel").grid(
+            row=5, column=0, sticky="w", pady=(14, 0))
+        self.max_active_var = tk.StringVar(value=str(s.max_active_downloads))
+        ttk.Entry(tab, textvariable=self.max_active_var, width=10).grid(
+            row=5, column=1, sticky="w", padx=8, pady=(14, 0))
+        ttk.Label(tab, text="0 = unlimited; extras are queued",
+                  style="PanelMuted.TLabel").grid(row=5, column=2, sticky="w",
+                                                  pady=(14, 0))
+        self.ac_var = tk.BooleanVar(value=s.only_on_ac)
+        ttk.Checkbutton(tab, text="Only start downloads on AC power",
+                        variable=self.ac_var,
+                        style="Panel.TCheckbutton").grid(
+            row=6, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        ttk.Label(tab, text="Only download between", style="Panel.TLabel").grid(
+            row=7, column=0, sticky="w", pady=(10, 0))
+        self.night_var = tk.StringVar(value=s.night)
+        ttk.Entry(tab, textvariable=self.night_var, width=10).grid(
+            row=7, column=1, sticky="w", padx=8, pady=(10, 0))
+        ttk.Label(tab, text="hours, e.g. 23-7 (empty = any time)",
+                  style="PanelMuted.TLabel").grid(row=7, column=2, sticky="w",
+                                                  pady=(10, 0))
         ttk.Button(tab, text="Save", command=self._save).grid(
-            row=4, column=0, sticky="w", pady=(18, 0))
+            row=8, column=0, sticky="w", pady=(18, 0))
         self.status_label = ttk.Label(tab, text="", style="PanelMuted.TLabel")
-        self.status_label.grid(row=5, column=0, columnspan=2, sticky="w",
+        self.status_label.grid(row=9, column=0, columnspan=2, sticky="w",
                                pady=(8, 0))
 
     # network / VPN -------------------------------------------------------
@@ -1553,9 +1672,38 @@ class SettingsWindow(tk.Toplevel):
                             "local Short Studio image model.",
                   style="PanelMuted.TLabel", wraplength=640).grid(
             row=4, column=0, columnspan=2, sticky="w", pady=(18, 0))
+        ttk.Button(tab, text="Export settings…",
+                   command=self._export_settings).grid(row=5, column=0,
+                                                       sticky="w", pady=(14, 0))
+        ttk.Button(tab, text="Import settings…",
+                   command=self._import_settings).grid(row=5, column=1,
+                                                       sticky="w", pady=(14, 0),
+                                                       padx=8)
         self.status_label = ttk.Label(tab, text="", style="PanelMuted.TLabel")
-        self.status_label.grid(row=5, column=0, columnspan=2, sticky="w",
+        self.status_label.grid(row=6, column=0, columnspan=2, sticky="w",
                                pady=(10, 0))
+
+    def _export_settings(self) -> None:
+        path = filedialog.asksaveasfilename(
+            title="Export TorrentGuard settings",
+            defaultextension=".json",
+            filetypes=[("JSON settings", "*.json")])
+        if path and self.state.export_settings(path):
+            self.status_label.configure(text="exported")
+
+    def _import_settings(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Import TorrentGuard settings",
+            filetypes=[("JSON settings", "*.json"), ("All files", "*.*")])
+        if not path:
+            return
+        if not messagebox.askyesno(
+                "Import settings",
+                "Replace the current settings with the imported file?"):
+            return
+        if self.state.import_settings(path):
+            theme = self.state.settings.theme
+            self.app._apply_theme(theme)
 
     def _apply_theme(self) -> None:
         label = self.theme_var.get()

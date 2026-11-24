@@ -22,7 +22,8 @@ import sys
 import time
 from typing import Iterable
 
-from . import guard, magnet, metainfo, mktorrent, netshield, signatures, upload_user
+from . import (guard, magnet, metainfo, mktorrent, netshield, signatures,
+               storage, upload_user, watch as watch_mod)
 from .engine import Engine, EngineConfig, EngineError, make_peer_id
 from .metainfo import MetaInfo, TorrentError
 from .signatures import Risk
@@ -538,7 +539,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
         )
 
     report = guard.scan_download(target, None, policy=policy,
-                                 progress=progress)
+                                 progress=progress,
+                                 incremental=args.incremental)
     print(report.summary())
     if jobs_mod is not None:
         jobs_mod.update(
@@ -558,6 +560,109 @@ def cmd_scan(args: argparse.Namespace) -> int:
                    f"scan: {len(report.dangerous)} dangerous, "
                    f"{len(report.cautionary)} caution file(s)")
     return 2 if report.dangerous else 0
+
+
+def cmd_watch(args: argparse.Namespace) -> int:
+    directory = os.path.abspath(os.path.expanduser(args.directory))
+    if not os.path.isdir(directory):
+        print(f"{PROG}: not a directory: {directory}", file=sys.stderr)
+        return 1
+    download_dir = os.path.abspath(os.path.expanduser(
+        args.download_dir or DEFAULT_DIR))
+    os.makedirs(download_dir, exist_ok=True)
+    print(f"  watching {directory} for .torrent/.magnet files")
+    print(f"  downloads go to {download_dir}")
+    try:
+        total = watch_mod.watch(directory, download_dir,
+                                interval=args.interval, once=args.once,
+                                log=print)
+    except KeyboardInterrupt:
+        print("\n  watcher stopped")
+        return 130
+    if args.once:
+        print(f"  queued {total} file(s)")
+    return 0
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    torrent = os.path.abspath(os.path.expanduser(args.torrent))
+    if not os.path.isfile(torrent):
+        print(f"{PROG}: no such torrent file: {torrent}", file=sys.stderr)
+        return 1
+    meta = metainfo.read_torrent_file(torrent)
+    root = os.path.abspath(os.path.expanduser(args.dir or DEFAULT_DIR))
+    if not os.path.isdir(root):
+        print(f"{PROG}: no such folder: {root}", file=sys.stderr)
+        return 1
+    job_id = os.environ.get("TG_JOB_ID", "")
+    jobs_mod = None
+    if job_id:
+        from . import jobs as jobs_mod
+    store = storage.Storage(meta, root, read_only=True)
+    wanted = store.wanted_pieces()
+    total = len(wanted)
+    state = {"last": 0.0}
+
+    def progress(done: int, count: int) -> None:
+        if jobs_mod is None:
+            return
+        now = time.monotonic()
+        if now - state["last"] < 0.8 and done < count:
+            return
+        state["last"] = now
+        jobs_mod.update(job_id, status="running",
+                        percent=round(100.0 * done / max(1, count), 1),
+                        pieces_done=done, pieces_total=count)
+
+    try:
+        verified = store.recheck(progress=progress)
+    finally:
+        store.close()
+    missing = set(wanted) - verified
+    files = []
+    for entry in meta.files:
+        if not entry.selected or entry.length == 0:
+            continue
+        first = entry.offset // meta.piece_length
+        last = (entry.offset + entry.length - 1) // meta.piece_length
+        cover = [i for i in range(first, last + 1) if i in wanted]
+        bad = [i for i in cover if i not in verified]
+        files.append({"path": entry.relpath, "pieces": len(cover),
+                      "missing": len(bad)})
+    ok_files = sum(1 for f in files if f["missing"] == 0)
+    report_dir = os.path.join(root, guard.REPORT_DIRNAME)
+    os.makedirs(report_dir, mode=0o700, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    report_path = os.path.join(report_dir, f"verify-{stamp}.json")
+    try:
+        with open(report_path, "w", encoding="utf-8") as fh:
+            json.dump({"torrent": meta.name, "root": root,
+                       "pieces_total": total, "pieces_ok": len(verified),
+                       "pieces_missing": sorted(missing),
+                       "files": files}, fh, indent=2)
+        os.chmod(report_path, 0o600)
+    except OSError:
+        report_path = ""
+    print(f"  verified {ok_files}/{len(files)} file(s), "
+          f"{len(verified)}/{total} piece(s)")
+    for item in files:
+        if item["missing"]:
+            print(f"  MISSING {item['path']} ({item['missing']} piece(s))")
+    if report_path:
+        print(f"  report: {report_path}")
+    if jobs_mod is not None:
+        jobs_mod.update(
+            job_id, percent=100.0,
+            total_files=len(files), verified_files=ok_files,
+            missing_pieces=len(missing), report=report_path,
+            pieces=f"{len(verified)}/{total}",
+        )
+        if missing:
+            from .notify import notify
+            notify("TorrentGuard",
+                   f"verify: {len(missing)} piece(s) missing from "
+                   f"{meta.name[:40]}")
+    return 0 if not missing else 1
 
 
 def cmd_quarantine(args: argparse.Namespace) -> int:
@@ -1007,7 +1112,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("path")
     p_scan.add_argument("--quarantine-caution", action="store_true")
     p_scan.add_argument("--clamav", default=None)
+    p_scan.add_argument("--incremental", action="store_true",
+                        help="reuse unchanged files from the last scan")
     p_scan.set_defaults(func=cmd_scan, job_ok_codes={0, 2})
+    p_w = sub.add_parser("watch", help="watch a folder for new torrents")
+    p_w.add_argument("directory")
+    p_w.add_argument("-d", "--download-dir", default=None)
+    p_w.add_argument("--interval", type=float, default=5.0)
+    p_w.add_argument("--once", action="store_true")
+    p_w.set_defaults(func=cmd_watch)
+    p_v = sub.add_parser("verify",
+                         help="re-hash downloaded files against the torrent")
+    p_v.add_argument("torrent")
+    p_v.add_argument("-d", "--dir", default=None)
+    p_v.set_defaults(func=cmd_verify, job_ok_codes={0, 1})
     p_q = sub.add_parser("quarantine",
                          help="list, restore or delete quarantined files")
     p_q.add_argument("path")

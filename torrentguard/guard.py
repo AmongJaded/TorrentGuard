@@ -83,6 +83,7 @@ class Verdict:
     quarantined_to: str = ""
     clamav: str = ""                   # "", "clean", "infected: Name"
     mode: int = 0
+    cached: bool = False               # verdict reused from the scan cache
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -99,6 +100,7 @@ class ScanReport:
     errors: list[str] = field(default_factory=list)
     clamav_used: bool = False
     report_path: str = ""
+    cached: int = 0
 
     @property
     def dangerous(self) -> list[Verdict]:
@@ -120,6 +122,7 @@ class ScanReport:
             f"caution      : {len(self.cautionary)}",
             f"danger       : {len(self.dangerous)}",
             f"quarantined  : {len(self.quarantined)}",
+            f"cached       : {self.cached}",
             f"clamav       : {'used' if self.clamav_used else 'not available'}",
         ]
         for v in self.verdicts:
@@ -664,9 +667,39 @@ def delete_quarantine(root: str, name: str) -> tuple[bool, str]:
     return (True, "deleted") if removed else (False, "nothing to delete")
 
 
+SCAN_CACHE_FILE = "scan-cache.json"
+
+
+def _cache_path(root: str) -> str:
+    return os.path.join(root, REPORT_DIRNAME, SCAN_CACHE_FILE)
+
+
+def _load_cache(root: str) -> dict:
+    try:
+        with open(_cache_path(root), encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_cache(root: str, cache: dict) -> None:
+    try:
+        rdir = os.path.join(root, REPORT_DIRNAME)
+        os.makedirs(rdir, mode=0o700, exist_ok=True)
+        path = _cache_path(root)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(cache, fh, indent=2)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
 def scan_download(root: str, meta: MetaInfo | None = None, *,
                   policy: Policy | None = None,
-                  progress=None) -> ScanReport:
+                  progress=None, incremental: bool = False) -> ScanReport:
     """Scan everything under `root`, apply the policy, write a JSON report."""
     policy = policy or Policy()
     report = ScanReport(root=root, torrent=meta.name if meta else "")
@@ -688,18 +721,63 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
                 path = os.path.join(dirpath, name)
                 entries.append((path, os.path.relpath(path, root)))
 
+    cache = _load_cache(root) if incremental else {}
+    skipped: dict[str, dict] = {}
+    if incremental:
+        for path, relpath in entries:
+            info = cache.get(relpath)
+            if not isinstance(info, dict):
+                continue
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            if (st.st_size == info.get("size")
+                    and st.st_mtime_ns == info.get("mtime_ns")):
+                skipped[path] = info
+
     clam_notes: dict[str, str] = {}
     if clamscan:
         regular = [p for p, _ in entries if os.path.isfile(p)
-                   and not os.path.islink(p)]
+                   and not os.path.islink(p) and p not in skipped]
         if regular:
             clam_notes = clamav_scan_paths(regular, clamscan, policy.clamav_timeout)
+    new_cache: dict[str, dict] = {}
     total = len(entries)
     for index, (path, relpath) in enumerate(entries):
-        note = clam_notes.get(os.path.abspath(path))
-        verdict = scan_file(path, relpath, policy, clamscan=clamscan,
-                            clamav_note=note)
-        apply_policy(root, verdict, path, policy)
+        if path in skipped:
+            info = skipped[path]
+            verdict = Verdict(
+                relpath=relpath, size=int(info.get("size", 0)),
+                risk=int(info.get("risk", 0)), kind=info.get("kind", "cached"),
+                name_risk=0, content_risk=0,
+                reasons=["unchanged since last scan (cached)"],
+                mode=int(info.get("mode", 0)), cached=True)
+            report.cached += 1
+            try:
+                st = os.lstat(path)
+                new_cache[relpath] = {
+                    "size": st.st_size, "mtime_ns": st.st_mtime_ns,
+                    "risk": verdict.risk, "kind": verdict.kind,
+                    "mode": verdict.mode,
+                }
+            except OSError:
+                pass
+        else:
+            note = clam_notes.get(os.path.abspath(path))
+            verdict = scan_file(path, relpath, policy, clamscan=clamscan,
+                                clamav_note=note)
+            apply_policy(root, verdict, path, policy)
+            try:
+                st = os.lstat(path) if os.path.lexists(path) else None
+                if st is not None and not os.path.islink(path):
+                    new_cache[relpath] = {
+                        "size": st.st_size, "mtime_ns": st.st_mtime_ns,
+                        "risk": verdict.risk, "kind": verdict.kind,
+                        "mode": verdict.mode,
+                    }
+            except OSError:
+                pass
         report.verdicts.append(verdict)
         if progress is not None:
             try:
@@ -707,6 +785,7 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
             except Exception:
                 pass
 
+    _save_cache(root, new_cache)
     report.report_path = _write_report(root, report)
     return report
 

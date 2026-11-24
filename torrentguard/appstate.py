@@ -15,6 +15,7 @@ safe-mode defaults, and `start_download()` turns the ticks into an explicit
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import threading
@@ -43,8 +44,12 @@ class Settings:
     download_dir: str = DEFAULT_DIR
     safe_mode: bool = True
     scan_after: bool = True
+    incremental_scan: bool = False
     quarantine_caution: bool = False
     max_download_kbps: float = 0.0
+    max_active_downloads: int = 0
+    only_on_ac: bool = False
+    night: str = ""
     max_upload_kbps: float = 0.0
     sandbox_downloads: bool = False
     sandbox_uploads: bool = True
@@ -114,6 +119,35 @@ class AppState:
 
     def save_settings(self) -> bool:
         return config_mod.save(config_mod.settings_dict(self.settings))
+
+    def export_settings(self, path: str) -> bool:
+        import shutil
+        self.save_settings()
+        try:
+            shutil.copy2(config_mod.CONFIG_PATH, path)
+            os.chmod(path, 0o600)
+        except OSError as exc:
+            self.log(f"export failed: {exc}")
+            return False
+        self.log(f"settings exported to {path}")
+        return True
+
+    def import_settings(self, path: str) -> bool:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError) as exc:
+            self.log(f"import failed: {exc}")
+            return False
+        if not isinstance(data, dict):
+            self.log("import failed: not a settings file")
+            return False
+        self.save_settings()
+        config_mod.apply_dict(self.settings, data)
+        self.save_settings()
+        self.log(f"settings imported from {path}")
+        self._changed()
+        return True
 
     # -- plumbing --------------------------------------------------------
     def log(self, message: str) -> None:
@@ -344,15 +378,30 @@ class AppState:
         if self.settings.require_vpn:
             argv.append("--require-vpn")
         env = {"TG_NO_NOTIFY": "1"} if not self.settings.notify else {}
-        job = jobs.spawn(argv, kind="download",
-                         label=self.meta.name[:60], extra_env=env,
-                         extra={"source": self.torrent_path,
-                                "download_dir": self.settings.download_dir,
-                                "data_path": os.path.join(
-                                    self.settings.download_dir, self.meta.name),
-                                "files": len(self.selected_numbers()),
-                                "scan_after": bool(scan),
-                                "size": self.selected_bytes()})
+        extra = {"source": self.torrent_path,
+                 "download_dir": self.settings.download_dir,
+                 "data_path": os.path.join(
+                     self.settings.download_dir, self.meta.name),
+                 "files": len(self.selected_numbers()),
+                 "scan_after": bool(scan),
+                 "size": self.selected_bytes()}
+        running = [job for job in jobs.list_jobs(active_only=True)
+                   if job.get("kind") == "download"
+                   and job.get("status") == "running"]
+        limit = int(self.settings.max_active_downloads or 0)
+        allowed, why = self.schedule_allows()
+        if limit > 0 and len(running) >= limit:
+            job = jobs.enqueue(argv, kind="download",
+                               label=self.meta.name[:60], extra=extra)
+            self.log(f"queued as job {job['id']} ({len(running)}/{limit} active)")
+        elif not allowed:
+            job = jobs.enqueue(argv, kind="download",
+                               label=self.meta.name[:60], extra=extra)
+            self.log(f"queued as job {job['id']} — {why}")
+        else:
+            job = jobs.spawn(argv, kind="download",
+                             label=self.meta.name[:60], extra_env=env,
+                             extra=extra)
         self.selected_job = job["id"]
         self.phase = Phase.RUNNING
         self.log(f"download started as job {job['id']} "
@@ -370,6 +419,55 @@ class AppState:
 
     def job(self, job_id: str) -> dict | None:
         return next((job for job in self.jobs() if job["id"] == job_id), None)
+
+    def schedule_allows(self) -> tuple[bool, str]:
+        if self.settings.only_on_ac:
+            supplies = []
+            try:
+                for name in os.listdir("/sys/class/power_supply"):
+                    path = os.path.join("/sys/class/power_supply", name,
+                                        "online")
+                    if os.path.exists(path):
+                        with open(path) as fh:
+                            supplies.append(fh.read().strip() == "1")
+            except OSError:
+                supplies = []
+            if supplies and not any(supplies):
+                return False, "on battery (only-on-AC is set)"
+        window = (self.settings.night or "").strip()
+        if window:
+            try:
+                start_text, end_text = window.split("-", 1)
+                start, end = int(start_text), int(end_text)
+                hour = time.localtime().tm_hour
+                allowed = (start <= hour < end if start <= end
+                           else hour >= start or hour < end)
+                if not allowed:
+                    return False, f"outside the {window} download window"
+            except (ValueError, TypeError):
+                pass
+        return True, ""
+
+    def process_queue(self) -> int:
+        """Start queued downloads while there are free slots."""
+        if not self.schedule_allows()[0]:
+            return 0
+        limit = int(self.settings.max_active_downloads or 0)
+        all_jobs = [job for job in jobs.list_jobs(active_only=True)
+                    if job.get("kind") == "download"]
+        running = [job for job in all_jobs if job.get("status") == "running"]
+        queued = sorted((job for job in all_jobs
+                         if job.get("status") == "queued"),
+                        key=lambda job: job.get("started", 0))
+        slots = len(queued) if limit <= 0 else max(0, limit - len(running))
+        started = 0
+        for job in queued[:slots]:
+            if jobs.start_queued(job["id"]) is not None:
+                started += 1
+                self.log(f"started queued job {job['id']}")
+        if started:
+            self._changed()
+        return started
 
     def pause_job(self, job_id: str) -> bool:
         ok = jobs.pause(job_id)
@@ -467,6 +565,8 @@ class AppState:
             self.log(f"no such folder: {folder}")
             return ""
         argv = [sys.executable, "-m", "torrentguard", "scan", folder]
+        if self.settings.incremental_scan:
+            argv.append("--incremental")
         job = jobs.spawn(argv, kind="scan",
                          label=os.path.basename(folder.rstrip("/"))[:60],
                          extra={"download_dir": folder})
@@ -485,6 +585,32 @@ class AppState:
         if candidate and os.path.isdir(candidate):
             folder = candidate
         return self.scan_path(folder)
+
+    def watch_folder(self) -> str:
+        folder = self.settings.download_dir
+        os.makedirs(folder, exist_ok=True)
+        argv = [sys.executable, "-m", "torrentguard", "watch", folder,
+                "-d", folder]
+        job = jobs.spawn(argv, kind="watch", label="watch folder",
+                         extra={"download_dir": folder})
+        self.log(f"watching {folder} for new torrents as job {job['id']}")
+        self._changed()
+        return job["id"]
+
+    def verify_job(self, job: dict) -> str:
+        source = job.get("source") or ""
+        if not (source.lower().endswith(".torrent") and os.path.isfile(source)):
+            self.log("this job has no .torrent file to verify")
+            return ""
+        folder = job.get("download_dir") or self.settings.download_dir
+        argv = [sys.executable, "-m", "torrentguard", "verify", source,
+                "-d", folder]
+        verify = jobs.spawn(argv, kind="verify",
+                            label=(job.get("label") or "verify")[:60],
+                            extra={"download_dir": folder, "source": source})
+        self.log(f"verifying {job.get('label', '')} as job {verify['id']}")
+        self._changed()
+        return verify["id"]
 
     def open_report(self, job: dict | None) -> None:
         path = (job or {}).get("report") or ""

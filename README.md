@@ -142,6 +142,19 @@ The main window shows **downloads**, not file lists:
   records how many dangerous/caution files were found and where the JSON report
   is; a scan that finds dangers is a completed scan, not an error, and sends a
   notification. **More ▾ → Open scan report** opens the report.
+* **Queues, schedules and watch folders.** Settings → Downloads can cap active
+  downloads (extras are queued and start automatically), start downloads only on
+  AC power or between hours (e.g. `23-7`), and use incremental scans. *More ▾ →
+  Watch folder* watches the download folder for dropped `.torrent`/`.magnet`
+  files. Per-download “Scan when finished” is in the file picker.
+* **Verify finished files.** *More ▾ → Verify files* re-hashes a completed
+  torrent and reports missing/corrupt pieces with a JSON report; CLI:
+  `torrentguard verify file.torrent -d DIR`. Incremental scans reuse unchanged
+  files from the last scan (`scan --incremental`).
+* **Logs, cleanup, settings portability.** *More ▾* has view-log, delete
+  data+record, pause all/resume all, quarantine, scan selected. Keyboard:
+  `Ctrl+O` add torrent, `Ctrl+N` magnet, `Ctrl+,` settings, `F5` refresh.
+  Settings → Appearance can export/import the settings JSON.
 * **No stale numbers at the finish line.** When a download completes, the job
   record is rewritten with the final snapshot: 100 %, zero speed/peers, no ETA,
   the final size and an empty peer list. The UI also ignores live counters for

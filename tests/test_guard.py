@@ -2,6 +2,7 @@ import json
 import os
 import stat
 import tempfile
+import time
 import unittest
 import zipfile
 
@@ -187,6 +188,22 @@ class TestScanDownload(unittest.TestCase):
         total = len(report.verdicts)
         self.assertEqual([c[0] for c in calls], list(range(1, total + 1)))
         self.assertEqual({c[1] for c in calls}, {total})
+
+    def test_incremental_scan_reuses_unchanged_files(self):
+        first = scan_download(self.root, None, policy=Policy())
+        self.assertEqual(first.cached, 0)
+        changed = os.path.join(self.root, "notes.txt")
+        with open(changed, "ab") as fh:
+            fh.write(b"changed")
+        stamp = time.time() + 5
+        os.utime(changed, (stamp, stamp))
+        second = scan_download(self.root, None, policy=Policy(),
+                               incremental=True)
+        cached = {v.relpath for v in second.verdicts if v.cached}
+        self.assertIn("good.mp4", cached)
+        self.assertNotIn("notes.txt", cached)
+        self.assertEqual(second.cached, len(cached))
+        self.assertTrue(os.path.isfile(guard._cache_path(self.root)))
 
     def test_quarantine_list_restore_and_delete(self):
         scan_download(self.root, None, policy=Policy())

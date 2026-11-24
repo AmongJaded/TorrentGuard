@@ -150,6 +150,7 @@ class TestStartJobs(IsolatedStateDir):
         self._orig_spawn = jobs_mod.spawn
         self._orig_stop = jobs_mod.stop
         self._orig_remove = jobs_mod.remove
+        self._orig_list = jobs_mod.list_jobs
 
         def fake_spawn(argv, **kwargs):
             self.spawned.append({"argv": argv, **kwargs})
@@ -164,6 +165,7 @@ class TestStartJobs(IsolatedStateDir):
         jobs_mod.spawn = self._orig_spawn
         jobs_mod.stop = self._orig_stop
         jobs_mod.remove = self._orig_remove
+        jobs_mod.list_jobs = self._orig_list
         super().tearDown()
 
     def _state_with_torrent(self, files=None):
@@ -204,6 +206,67 @@ class TestStartJobs(IsolatedStateDir):
         self.assertEqual(argv[argv.index("--limit") + 1], "128")
         self.assertIn("--isolated", argv)
         self.assertIn("--share-bytes", argv)
+
+    def test_night_window_queues_instead_of_starting(self):
+        state = self._state_with_torrent()
+        hour = time.localtime().tm_hour
+        state.settings.night = f"{hour}-{hour}"
+        self.assertFalse(state.schedule_allows()[0])
+        jobs_mod.list_jobs = lambda active_only=False: []
+        queued = []
+        original = jobs_mod.enqueue
+
+        def fake_enqueue(argv, **kwargs):
+            queued.append(argv)
+            return {"id": "queued-night", "status": "queued"}
+
+        jobs_mod.enqueue = fake_enqueue
+        try:
+            job = state.start_download()
+            self.assertEqual(job, "queued-night")
+            self.assertTrue(queued)
+        finally:
+            jobs_mod.enqueue = original
+            jobs_mod.list_jobs = self._orig_list
+
+    def test_queue_waits_for_the_window(self):
+        state = AppState(Settings(download_dir=self.tmp))
+        hour = time.localtime().tm_hour
+        state.settings.night = f"{hour}-{hour}"
+        started = []
+        original_start = jobs_mod.start_queued
+        jobs_mod.start_queued = lambda job_id: started.append(job_id)
+        jobs_mod.list_jobs = lambda active_only=False: [
+            {"id": "q1", "kind": "download", "status": "queued",
+             "started": 1.0}]
+        try:
+            self.assertEqual(state.process_queue(), 0)
+            self.assertFalse(started)
+        finally:
+            jobs_mod.start_queued = original_start
+            jobs_mod.list_jobs = self._orig_list
+
+    def test_active_download_limit_queues(self):
+        state = self._state_with_torrent()
+        state.settings.max_active_downloads = 1
+        jobs_mod.list_jobs = lambda active_only=False: [
+            {"id": "running-1", "kind": "download", "status": "running"}]
+        self._orig_enqueue = jobs_mod.enqueue
+        queued = []
+
+        def fake_enqueue(argv, **kwargs):
+            queued.append(argv)
+            return {"id": "queued-1", "status": "queued"}
+
+        jobs_mod.enqueue = fake_enqueue
+        try:
+            job = state.start_download()
+            self.assertEqual(job, "queued-1")
+            self.assertTrue(queued)
+            self.assertIn("download", queued[-1])
+        finally:
+            jobs_mod.enqueue = self._orig_enqueue
+            jobs_mod.list_jobs = self._orig_list
 
     def test_scan_after_can_be_chosen_per_download(self):
         state = self._state_with_torrent()

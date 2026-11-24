@@ -707,7 +707,41 @@ Tests: progress callback visits every file, list/restore/delete round-trip,
 path-traversal refusal, recursive discovery, plus a CLI scan→list→restore
 round-trip. Full suite: **219 tests pass**.
 
-## 21. Incident during verification
+## 21. Verification, incremental scans, queue/schedule/watch, logs and cleanup
+
+* **Incremental scan**: `ScanReport.cached`, a per-root
+  `.torrentguard-reports/scan-cache.json` keyed by relpath with size/mtime_ns;
+  `scan_download(incremental=True)` reuses unchanged verdicts (marked
+  `cached`), writes the cache after every scan, and rescans changed files.
+  CLI/GUI `--incremental`; test proves unchanged files are cached and a
+  modified file is rescanned.
+* **Hash verification**: `torrentguard verify <torrent> -d DIR` re-hashes wanted
+  pieces with `Storage.recheck`, maps them to files, writes a
+  `verify-*.json` report, stores counts on the job and returns 0/1 (code 1 is
+  findings, accepted for jobs). GUI *More → Verify files*; test corrupts one
+  piece and confirms the MISSING report/exit 1, and a clean run exits 0.
+* **Queue**: `jobs.enqueue()`/`start_queued()`, queued jobs are active and not
+  pruned; `max_active_downloads` queues extras, `AppState.process_queue()`
+  starts them when slots free; GUI shows queued rows/counts, Pause all/Resume
+  all. Tests cover enqueue/start and the limit.
+* **Schedule**: `only_on_ac` + `night` gate new/queued download starts (existing
+  running jobs are not interrupted); Settings → Downloads exposes both.
+* **Watch folder**: `torrentguard watch DIR [-d DIR] [--interval N] [--once]`
+  validates top-level `.torrent`/`.magnet` files after they stop growing,
+  queues a download job, archives the source under `.torrentguard-watched/`.
+  GUI *More → Watch folder*. Tests: queue+archive, magnet, invalid file,
+  ignore subfolders, fresh-file settle pass.
+* **Per-download scan toggle**: file picker checkbox → `--no-scan` when off,
+  stored on the job.
+* **Logs/cleanup/duplicates**: More → View log; Delete data + record (refuses
+  running, stays inside the download folder); duplicate detection warns before
+  re-adding the same torrent; non-download job failures notify.
+* **Settings portability + shortcuts**: export/import JSON, Ctrl+O/Ctrl+N/
+  Ctrl+,/F5; tray remains unavailable (AppIndicator typelib absent).
+
+Full suite: **235 tests pass**.
+
+## 22. Incident during verification
 
 While cleaning up the headless test compositor, a pattern-match killed the
 desktop session's own `kwin_wayland`/`Xwayland` instead of only the test ones.
