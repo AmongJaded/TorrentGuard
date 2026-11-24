@@ -238,17 +238,18 @@ class TestCli(unittest.TestCase):
         os.makedirs(share, exist_ok=True)
         with open(os.path.join(share, "seedjob"), "wb") as fh:
             fh.write(payload)          # single-file torrent name == file name
+        state_env = {"TORRENTGUARD_STATE_DIR": os.path.join(self.tmp, "state")}
         started = run_cli("seed", torrent, "--share", share, "--detach",
-                          "--duration", "6", "--quiet")
+                          "--duration", "6", "--quiet", env_extra=state_env)
         self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
         self.assertIn("job", started.stdout)
-        listing = run_cli("jobs")
+        listing = run_cli("jobs", env_extra=state_env)
         self.assertEqual(listing.returncode, 0)
         seed_lines = [line for line in listing.stdout.splitlines()
                       if " seed " in line]
         self.assertTrue(seed_lines, listing.stdout)
         job_id = seed_lines[0].split()[0]
-        stopped = run_cli("jobs", "stop", job_id)
+        stopped = run_cli("jobs", "stop", job_id, env_extra=state_env)
         self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
 
     def test_doctor(self):

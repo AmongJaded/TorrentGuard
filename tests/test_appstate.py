@@ -294,6 +294,19 @@ class TestStartJobs(IsolatedStateDir):
         self.assertFalse(self.spawned[-2]["extra"]["scan_after"])
         self.assertTrue(self.spawned[-1]["extra"]["scan_after"])
 
+    def test_verify_and_watch_actions_spawn_jobs(self):
+        state = self._state_with_torrent()
+        verify_id = state.verify_job({
+            "source": state.torrent_path,
+            "download_dir": self.tmp, "label": "demo"})
+        self.assertEqual(verify_id, "job-test")
+        self.assertEqual(self.spawned[-1]["kind"], "verify")
+        self.assertIn("verify", self.spawned[-1]["argv"])
+        watch_id = state.watch_folder()
+        self.assertEqual(watch_id, "job-test")
+        self.assertEqual(self.spawned[-1]["kind"], "watch")
+        self.assertIn("watch", self.spawned[-1]["argv"])
+
     def test_scan_folder_spawns_job(self):
         state = AppState(Settings(download_dir=self.tmp))
         job = state.scan_folder()
