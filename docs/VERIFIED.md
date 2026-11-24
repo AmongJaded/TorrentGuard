@@ -604,34 +604,30 @@ kicking at least one peer, with `uploaded == 0` throughout.
 
 Full suite: **203 tests pass**.
 
-## 17. Windows that fit every screen
+## 17. Windows that fit, with the page layout left alone
 
-The main window was hard-coded to `1200x820` with a `960x640` minimum. On the
-1280x800 panel (plus title bar) the bottom was always off-screen, so the user
-had to stretch it every launch; several dialogs also used fixed sizes.
+The first sizing attempt went too far: it compacted the page, changed table
+packing and added a row budget, which at large window sizes left the table
+narrow and the page looking different. The user asked to keep the previous
+style and only fix how windows open.
 
-Fix:
+Final state:
 
-* `torrentguard/ui_layout.py` (pure, tested): `fit_window()` clamps a desired
-  size to the screen minus margins, `clamp_geometry()` validates a remembered
-  geometry and keeps it on-screen, `dialog_geometry()` centres a dialog over its
-  parent inside the screen.
-* the main window opens fitted (about `1200x720` on 1280x800, leaving room for
-  the title bar and panel), uses a computed minimum height, and adapts the
-  job-table row count to the available height (debounced `<Configure>`); the
-  table is packed at its exact requested height so no partial row is painted,
-  and columns are redistributed to the real table width so `Added` never clips,
-  including at 1024x768.
-* the file picker's file column expands/contracts with its table; settings,
-  peers and paste-magnet dialogs are clamped and parent-centred.
-* `Settings.window_geometry` is saved on close and restored only when it fits
-  the current screen (otherwise re-fitted).
+* the downloads page is the previous layout again — full-width table,
+  original paddings, cards, sparkline and a three-line log on tall windows;
+* the main window opens fitted to the screen (about 1200x720 on 1280x800,
+  1200x820 when there is room), saves its geometry on close and restores it
+  only when it fits; no manual stretching is needed;
+* the table columns redistribute to the real width (so `Added` stays visible
+  at 1024), while the table itself fills the window as before;
+* when the window is shorter than 780/700 px the log uses 2/1 lines instead of
+  3 — the only adaptive change, so the details and log are not clipped;
+* the file picker, settings, peers and paste-magnet dialogs keep their previous
+  sizes but are clamped and parent-centred on smaller screens.
 
-Evidence: headless renders at 1280x800 → window `1202x720`, 5 full rows, full log;
-at 1024x768 → `976x?`, all columns including `Added`, full details and log;
-file picker `981x621+149+45` and settings `881x621+199+45` stay inside the
-800 px screen. Tests: `tests/test_ui_layout.py` (7 cases) + the full suite,
-**210 tests pass**.
+Evidence: 1280x800 → full-width table, details, cards, sparkline and log all
+visible; 1024x768 → all columns and the log visible; settings 840x580 fits.
+Layout helper tests remain; full suite **212 tests pass**.
 
 ## 18. Completed jobs kept "live" numbers
 

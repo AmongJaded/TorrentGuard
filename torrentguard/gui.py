@@ -64,20 +64,17 @@ class TorrentGuardGUI:
             self._scale = 1.0
         saved = clamp_geometry(self.state.settings.window_geometry,
                                self._screen_w, self._screen_h,
-                               margin_height=80)
+                               margin_height=60)
         if saved:
             root.geometry(saved)
         else:
             width, height = fit_window(int(1200 * self._scale),
                                        int(820 * self._scale),
                                        self._screen_w, self._screen_h,
-                                       margin_height=80)
+                                       margin_height=60)
             root.geometry(center_geometry(width, height,
                                           self._screen_w, self._screen_h))
         root.minsize(min(900, self._screen_w - 48), 520)
-        self._layout_after = None
-        self._layout_settle = 0
-        self._last_size = (0, 0)
         self.state.on_change = self._schedule
         self._dirty = True
         self._job_sig: tuple = ()
@@ -85,8 +82,7 @@ class TorrentGuardGUI:
         self._jobs: dict[str, dict] = {}
         self._resolving_since = 0.0
         self._build()
-        self.root.update_idletasks()
-        self._layout_rows()
+        self.root.after(80, self._fit_columns)
         self.root.bind("<Configure>", self._on_configure)
         self.state.log("ready — add a .torrent or paste a magnet link")
         self.root.after(600, self._tick)
@@ -182,7 +178,7 @@ class TorrentGuardGUI:
         self._build_header(outer)
 
         bar = ttk.Frame(outer)
-        bar.pack(fill="x", pady=(7, 6))
+        bar.pack(fill="x", pady=(9, 7))
         ttk.Button(bar, text="＋  Add torrent…", style="Accent.TButton",
                    command=self._add_torrent).pack(side="left")
         ttk.Button(bar, text="Paste magnet…",
@@ -194,7 +190,7 @@ class TorrentGuardGUI:
         self.active_label = ttk.Label(bar, text="", style="Muted.TLabel")
         self.active_label.pack(side="right")
 
-        jobs_frame = ttk.Frame(outer, style="Panel.TFrame", padding=(12, 7))
+        jobs_frame = ttk.Frame(outer, style="Panel.TFrame", padding=(12, 8))
         jobs_frame.pack(fill="both", expand=True)
         top = ttk.Frame(jobs_frame, style="Panel.TFrame")
         top.pack(fill="x")
@@ -221,11 +217,11 @@ class TorrentGuardGUI:
                        style=style_name).pack(side="right", padx=3)
 
         wrap = ttk.Frame(jobs_frame, style="Panel.TFrame")
-        wrap.pack(fill="both", expand=True, pady=(8, 0))
+        wrap.pack(fill="both", expand=True, pady=(10, 0))
         self.tree = ttk.Treeview(
             wrap, columns=("kind", "name", "status", "percent", "speed", "peers",
                            "downloaded", "added"),
-            show="headings", selectmode="browse", height=7)
+            show="headings", selectmode="browse", height=5)
         for col, label, width in (
                 ("kind", "Kind", 78), ("name", "Name", 310),
                 ("status", "Status", 100), ("percent", "%", 74),
@@ -242,7 +238,7 @@ class TorrentGuardGUI:
         self.tree.tag_configure("odd", background=_mix(PANEL, PANEL_ALT, 0.45))
         scroll = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
-        self.tree.pack(side="left", fill="x")
+        self.tree.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self._select_changed())
         self.tree.bind("<Double-1>", lambda _e: self._resume_selected())
@@ -250,7 +246,7 @@ class TorrentGuardGUI:
                        lambda _e: self.root.after_idle(self._fit_columns),
                        add="+")
 
-        details = ttk.Frame(outer, style="Panel.TFrame", padding=(12, 8))
+        details = ttk.Frame(outer, style="Panel.TFrame", padding=(14, 10))
         details.pack(fill="x", pady=(10, 0))
         self.job_title = ttk.Label(details, text="No download selected",
                                    style="JobTitle.TLabel")
@@ -263,7 +259,7 @@ class TorrentGuardGUI:
         self.progress.pack(fill="x")
 
         cards = ttk.Frame(details, style="Panel.TFrame")
-        cards.pack(fill="x", pady=(6, 0))
+        cards.pack(fill="x", pady=(8, 0))
         self.card_speed = self._card(cards, "Speed")
         self.card_peers = self._card(cards, "Peers")
         self.card_downloaded = self._card(cards, "Downloaded")
@@ -272,13 +268,13 @@ class TorrentGuardGUI:
                      self.card_eta):
             card[0].pack(side="left", fill="x", expand=True, padx=(0, 6))
 
-        self.spark = tk.Canvas(details, height=40, bg=FIELD,
+        self.spark = tk.Canvas(details, height=48, bg=FIELD,
                                highlightthickness=0)
-        self.spark.pack(fill="x", pady=(6, 0))
+        self.spark.pack(fill="x", pady=(8, 0))
 
         logframe = ttk.Frame(outer, style="Panel.TFrame", padding=8)
-        logframe.pack(fill="x", pady=(6, 0))
-        self.log_text = tk.Text(logframe, height=2, bg=FIELD, fg=MUTED,
+        logframe.pack(fill="x", pady=(8, 0))
+        self.log_text = tk.Text(logframe, height=3, bg=FIELD, fg=MUTED,
                                 relief="flat", font=("DejaVu Sans Mono", 9),
                                 insertbackground=FG, wrap="word",
                                 borderwidth=0, highlightthickness=0)
@@ -327,7 +323,7 @@ class TorrentGuardGUI:
                                fill="#a9b6c9", anchor="w",
                                font=("DejaVu Sans", 10))
             self.badges = tk.Frame(outer, bg=BG)
-            self.badges.pack(fill="x", pady=(6, 0))
+            self.badges.pack(fill="x", pady=(8, 0))
         else:
             head = tk.Frame(outer, bg=BANNER)
             head.pack(fill="x")
@@ -355,46 +351,14 @@ class TorrentGuardGUI:
                  font=("DejaVu Sans", 8, "bold"), anchor="w").pack(anchor="w")
         return frame, value
 
-    # -- responsive sizing ----------------------------------------------
+    # -- responsive width / log height -----------------------------------
     def _on_configure(self, event) -> None:
         if event.widget is not self.root:
             return
-        size = (event.width, event.height)
-        if size == self._last_size:
-            return
-        self._last_size = size
-        self._layout_settle = 0
-        if self._layout_after is not None:
-            try:
-                self.root.after_cancel(self._layout_after)
-            except tk.TclError:
-                pass
-        self._layout_after = self.root.after(60, self._layout_rows)
-
-    def _layout_rows(self) -> None:
-        self._layout_after = None
-        if not hasattr(self, "tree") or not self.tree.winfo_exists():
-            return
         height = self.root.winfo_height()
-        if height < 120:
-            return
-        try:
-            row_height = int(float(ttk.Style(self.root).lookup(
-                "Treeview", "rowheight") or 27))
-        except (tk.TclError, ValueError):
-            row_height = 27
-        # calibrated chrome budget: header, badges, toolbar, details and log
-        chrome = int(560 * self._scale)
-        rows = max(3, min(12, int((height - chrome) / (row_height + 1))))
-        old_rows = int(self.tree.cget("height"))
-        if rows != old_rows:
-            self.tree.configure(height=rows)
-            if self._layout_settle < 3:
-                self._layout_settle += 1
-                self.root.after(40, self._layout_rows)
-        minimum = min(chrome + 3 * (row_height + 1),
-                      self._screen_h - 70)
-        self.root.minsize(min(900, self._screen_w - 48), max(480, minimum))
+        lines = 3 if height >= 780 else 2 if height >= 700 else 1
+        if int(self.log_text.cget("height")) != lines:
+            self.log_text.configure(height=lines)
         self._fit_columns()
 
     def _fit_columns(self) -> None:
@@ -686,7 +650,7 @@ class TorrentGuardGUI:
         dialog = tk.Toplevel(self.root)
         dialog.title("Paste a magnet link")
         dialog.configure(bg=BG)
-        dialog.geometry(_dialog_geometry(self.root, 720, 170))
+        dialog.geometry(_dialog_geometry(self.root, 720, 150))
         dialog.transient(self.root)
         dialog.grab_set()
         ttk.Label(dialog, text="Magnet link", style="TLabel").pack(
@@ -919,7 +883,7 @@ class FileSelectDialog(tk.Toplevel):
         self.totals.pack(side="right")
 
         wrap = ttk.Frame(table, style="Panel.TFrame")
-        wrap.pack(fill="both", expand=True, pady=(8, 0))
+        wrap.pack(fill="both", expand=True, pady=(10, 0))
         self.tree = ttk.Treeview(wrap, columns=("take", "risk", "file", "size"),
                                  show="headings", selectmode="browse")
         for col, label, width in (("take", "Take", 60), ("risk", "Risk", 80),
@@ -929,7 +893,7 @@ class FileSelectDialog(tk.Toplevel):
                              anchor="center" if col != "file" else "w")
         scroll = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
-        self.tree.pack(side="left", fill="x")
+        self.tree.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
         self.tree.tag_configure("danger", foreground=BAD)
         self.tree.tag_configure("caution", foreground=WARN)
@@ -1016,8 +980,8 @@ class PeersDialog(tk.Toplevel):
         super().__init__(parent)
         self.title(f"Peers — {job.get('label', '')}")
         self.configure(bg=BG)
-        self.geometry(_dialog_geometry(parent, 780, 420))
-        self.minsize(560, 300)
+        self.geometry(_dialog_geometry(parent, 620, 420))
+        self.minsize(520, 300)
         peers = (job.get("peers_detail") or []
                  if job.get("status") == "running" else [])
         ttk.Label(self, text=(f"{len(peers)} peer(s) connected"
@@ -1053,8 +1017,8 @@ class SettingsWindow(tk.Toplevel):
         self.app = app
         self.title("TorrentGuard — settings")
         self.configure(bg=BG)
-        self.geometry(_dialog_geometry(parent, 880, 620))
-        self.minsize(680, 440)
+        self.geometry(_dialog_geometry(parent, 840, 580))
+        self.minsize(660, 430)
         nb = ttk.Notebook(self)
         self.nb = nb
         nb.pack(fill="both", expand=True, padx=12, pady=12)
