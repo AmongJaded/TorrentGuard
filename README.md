@@ -37,6 +37,15 @@ codebase is ~4,000 lines you can read.
 | **Known malware** | Optional ClamAV integration (one batched pass per download, works with a root-less vendored engine — see below). |
 | **Symlinks planted by a torrent** | Writes use `O_NOFOLLOW`; symlinks in the download are removed and reported. |
 
+## Known limitations
+
+* No tray icon: this desktop lacks the AppIndicator typelib; closing the window
+  keeps jobs running, so reopening it is the substitute.
+* The interface is English-only and Tk's screen-reader support is limited;
+  keyboard shortcuts and the Help dialog cover the main actions.
+* DHT is deliberately absent; trackerless magnets need `--peer` or a
+  `.torrent`. No libtorrent, no upload with downloads, no listening port.
+
 ## What it can *not* do (read this)
 
 * **No antivirus is 100 %.** The guard is a policy firewall (type, structure,
