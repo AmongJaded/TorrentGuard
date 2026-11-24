@@ -422,6 +422,15 @@ def _cmd_download(args: argparse.Namespace) -> int:
         no_progress_timeout=args.give_up_after,
         no_peers_timeout=args.give_up_after,
     )
+    policy = guard.Policy(quarantine_caution=args.quarantine_caution,
+                          clamav=args.clamav or None,
+                          clamav_max_file_mb=args.max_file_mb,
+                          scan_workers=args.workers,
+                          scan_adaptive=not args.no_adaptive)
+    scanner = None
+    if not args.no_scan:
+        from .livescan import LiveScanner
+        scanner = LiveScanner(download_dir, policy).start()
     store = Storage(meta, download_dir, selection=selection)
     engine = Engine(meta, cfg, store=store, vpn_check=vpn_guard)
     for host, port in hints + magnet_peers:
@@ -451,6 +460,9 @@ def _cmd_download(args: argparse.Namespace) -> int:
                             rate_history=history,
                             peers_detail=snap.get("peers_detail", []),
                             status="running")
+        if scanner is not None:
+            scanner.log = lambda message: jobs_mod.update(
+                job_id, live_scan=message)
         engine.on_progress = _progress
     else:
         engine.on_progress = printer
@@ -459,7 +471,9 @@ def _cmd_download(args: argparse.Namespace) -> int:
     print("  mode: download-only (no upload, no listening port)\n")
     stop_after = args.stop_after
     try:
-        snap = asyncio.run(_run_with_limit(engine, printer, stop_after))
+        snap = asyncio.run(_run_with_limit(engine, printer, stop_after,
+                                          scanner=scanner, meta=meta,
+                                          root=download_dir))
     except KeyboardInterrupt:
         engine.request_stop()
         print("\n  interrupted")
@@ -486,28 +500,61 @@ def _cmd_download(args: argparse.Namespace) -> int:
     if args.no_scan:
         print("  scan skipped (--no-scan)")
         return 0
+    verdicts: dict = {}
+    if scanner is not None:
+        verdicts = scanner.finish()
+        if job_id:
+            jobs_mod.update(job_id, live_scan="")
+        if verdicts:
+            print(f"  live scan: {len(verdicts)} file(s) already checked")
     print("\n  scanning downloaded files …")
-    policy = guard.Policy(quarantine_caution=args.quarantine_caution,
-                          clamav=args.clamav or None,
-                          clamav_max_file_mb=args.max_file_mb,
-                          scan_workers=args.workers)
-    report = guard.scan_download(download_dir, meta, policy=policy)
+    report = guard.scan_download(download_dir, meta, policy=policy,
+                                 prescanned=verdicts)
+    if scanner is not None and scanner.errors:
+        report.errors.extend(scanner.errors)
     print()
     print(report.summary())
     return 2 if report.dangerous else 0
 
 
 async def _run_with_limit(engine: Engine, printer: ProgressPrinter,
-                          stop_after: int | None) -> dict:
+                          stop_after: int | None, *, scanner=None,
+                          meta=None, root: str = "") -> dict:
+    from .livescan import completed_files
     task = asyncio.create_task(engine.run())
-    if stop_after:
-        while not task.done():
-            snap = engine.snapshot()
-            if snap["verified"] >= stop_after:
-                engine.request_stop()
-                break
-            await asyncio.sleep(0.3)
-    return await task
+
+    async def feed() -> None:
+        if scanner is None or meta is None:
+            return
+        seen: set[str] = set()
+        while not (engine.done.is_set() or engine.stopped.is_set()):
+            for entry in completed_files(meta, engine.have, seen):
+                scanner.add(entry)
+            await asyncio.sleep(1.0)
+        for entry in completed_files(meta, engine.have, seen):
+            scanner.add(entry)
+
+    feed_task = asyncio.create_task(feed()) if scanner is not None else None
+    try:
+        if stop_after:
+            while not task.done():
+                snap = engine.snapshot()
+                if snap["verified"] >= stop_after:
+                    engine.request_stop()
+                    break
+                await asyncio.sleep(0.3)
+        return await task
+    finally:
+        if feed_task is not None:
+            # Give the feeder a moment to see engine.done/stopped and hand
+            # every completed file to the live scanner.  Cancelling it here
+            # loses the last files on a fast download.
+            if not feed_task.done():
+                try:
+                    await asyncio.wait_for(feed_task, timeout=5.0)
+                except (asyncio.TimeoutError, asyncio.CancelledError):
+                    feed_task.cancel()
+            await asyncio.gather(feed_task, return_exceptions=True)
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
@@ -518,7 +565,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
     policy = guard.Policy(quarantine_caution=args.quarantine_caution,
                           clamav=args.clamav or None,
                           clamav_max_file_mb=args.max_file_mb,
-                          scan_workers=args.workers)
+                          scan_workers=args.workers,
+                          scan_adaptive=not args.no_adaptive)
     job_id = os.environ.get("TG_JOB_ID", "")
     jobs_mod = None
     if job_id:
@@ -1144,6 +1192,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_dl.add_argument("--workers", type=int, default=0,
                       help="parallel ClamAV processes for the post-download "
                            "scan (0 = quarter of cores)")
+    p_dl.add_argument("--no-adaptive", action="store_true",
+                      help="do not reduce scan workers when the CPU is busy")
     p_dl.add_argument("--max-download", type=float, default=0, metavar="KBPS",
                       help="download speed limit in KiB/s (0 = unlimited)")
     p_dl.add_argument("--announce-port", type=int, default=6881,
@@ -1164,6 +1214,8 @@ def build_parser() -> argparse.ArgumentParser:
                              "(0 = scan every file, the default)")
     p_scan.add_argument("--workers", type=int, default=0,
                         help="parallel ClamAV processes (0 = quarter of cores)")
+    p_scan.add_argument("--no-adaptive", action="store_true",
+                        help="do not reduce scan workers when the CPU is busy")
     p_scan.set_defaults(func=cmd_scan, job_ok_codes={0, 2})
     p_w = sub.add_parser("watch", help="watch a folder for new torrents")
     p_w.add_argument("directory")

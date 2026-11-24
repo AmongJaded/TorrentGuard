@@ -217,6 +217,7 @@ class TestCli(unittest.TestCase):
                              result.stdout + result.stderr)
             self.assertIn("metadata received and verified", result.stdout)
             self.assertIn("uploaded 0 bytes", result.stdout)
+            self.assertIn("live scan:", result.stdout)
             with open(os.path.join(out, "magdemo"), "rb") as fh:
                 self.assertEqual(fh.read(), payload)
         finally:

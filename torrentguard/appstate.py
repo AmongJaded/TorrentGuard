@@ -45,6 +45,8 @@ class Settings:
     safe_mode: bool = True
     scan_after: bool = True
     incremental_scan: bool = False
+    scan_workers: int = 0          # 0 = automatic (quarter of cores)
+    scan_adaptive: bool = True     # auto-drop to 1 worker when CPU is busy
     quarantine_caution: bool = False
     max_download_kbps: float = 0.0
     max_active_downloads: int = 0
@@ -377,6 +379,10 @@ class AppState:
             argv.append("--no-scan")
         if self.settings.quarantine_caution:
             argv.append("--quarantine-caution")
+        if self.settings.scan_workers > 0:
+            argv += ["--workers", str(self.settings.scan_workers)]
+        if not self.settings.scan_adaptive:
+            argv.append("--no-adaptive")
         if self.settings.sandbox_downloads:
             argv.append("--isolated")
         if self.settings.vpn_iface:
@@ -582,6 +588,10 @@ class AppState:
         argv = [sys.executable, "-m", "torrentguard", "scan", folder]
         if self.settings.incremental_scan:
             argv.append("--incremental")
+        if self.settings.scan_workers > 0:
+            argv += ["--workers", str(self.settings.scan_workers)]
+        if not self.settings.scan_adaptive:
+            argv.append("--no-adaptive")
         job = jobs.spawn(argv, kind="scan",
                          label=os.path.basename(folder.rstrip("/"))[:60],
                          extra={"download_dir": folder})

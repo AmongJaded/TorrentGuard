@@ -193,9 +193,16 @@ class TestClamAV(unittest.TestCase):
     def test_full_scan_is_default_and_worker_count_is_a_quarter(self):
         self.assertEqual(Policy().clamav_max_file_mb, 0)
         from unittest import mock
-        with mock.patch.object(guard.os, "cpu_count", return_value=16):
+        with mock.patch.object(guard.os, "cpu_count", return_value=16), \
+             mock.patch.object(guard.os, "getloadavg", return_value=(0.1, 0.1, 0.1)):
             self.assertEqual(Policy().effective_workers(), 4)
         self.assertEqual(Policy(scan_workers=2).effective_workers(), 2)
+        with mock.patch.object(guard.os, "cpu_count", return_value=16), \
+             mock.patch.object(guard.os, "getloadavg", return_value=(10.0, 5.0, 2.0)):
+            self.assertEqual(Policy().effective_workers(), 1)
+        with mock.patch.object(guard.os, "cpu_count", return_value=16), \
+             mock.patch.object(guard.os, "getloadavg", return_value=(5.0, 3.0, 2.0)):
+            self.assertEqual(Policy().effective_workers(), 2)
 
     def test_clean_result(self):
         clean = os.path.join(self.tmp, "cleanclam")

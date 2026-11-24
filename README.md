@@ -148,6 +148,11 @@ The main window shows **downloads**, not file lists:
   with the reason, and can restore (without execute permission) or delete it.
   CLI: `torrentguard quarantine <dir> [--recursive] [--restore NAME|#]
   [--restore-clean] [--delete NAME|#] [--restore-all|--delete-all]`.
+* **Scanning starts before the download ends.** As soon as every piece of a
+  file is verified, that file goes to a background live scanner while the next
+  files are still downloading. Its verdict is reused in the final report, so a
+  multi-file torrent no longer waits for the whole download before scanning
+  starts. A single-file torrent can only be scanned once it is complete.
 * **Scans are real, full-content malware scans.** Every regular file is
   scanned — no size exemption. Four ClamAV workers (a quarter of this 16-core
   machine) scan size-balanced batches; files over ClamAV's 2 GiB per-file
@@ -164,6 +169,11 @@ The main window shows **downloads**, not file lists:
   type rules apply fail-closed and the scan is amber. **More ▾ → Quarantine… →
   Restore clean** brings back files ClamAV explicitly cleared.
   *Scan folder* / **Scan selected** run in the background and open the report.
+* **Scan CPU is yours.** Settings → Downloads → *Scan threads* is 0 for
+  automatic (a quarter of the cores) or an explicit count. Automatic checks the
+  system load: 4 workers when idle, 2 under moderate load, and **1 when the
+  machine is busy** (games/rendering), so downloads and the desktop stay
+  responsive. The live and final scans use the same setting.
 * **Queues, schedules and watch folders.** Settings → Downloads can cap active
   downloads (extras are queued and start automatically), start downloads only on
   AC power or between hours (e.g. `23-7`), and use incremental scans. *More ▾ →

@@ -77,7 +77,7 @@ class TorrentGuardGUI:
         root.minsize(min(900, self._screen_w - 48), 520)
         self.state.on_change = self._schedule
         self._dirty = True
-        self._job_sig: tuple = ()
+        self._job_sig: tuple | None = None
         self._log_len = 0
         self._jobs: dict[str, dict] = {}
         self._known_status: dict[str, str] = {}
@@ -142,7 +142,7 @@ class TorrentGuardGUI:
         style.configure("TCheckbutton", background=BG, foreground=FG,
                         focuscolor=ACCENT)
         style.configure("Treeview", background=PANEL, fieldbackground=PANEL,
-                        foreground=FG, rowheight=27, borderwidth=0)
+                        foreground=FG, rowheight=28, borderwidth=0)
         style.configure("Treeview.Heading", background=PANEL_ALT, foreground=FG,
                         font=("DejaVu Sans", 10, "bold"), borderwidth=0)
         style.map("Treeview", background=[("selected", SELECTION)],
@@ -185,14 +185,23 @@ class TorrentGuardGUI:
 
         bar = ttk.Frame(outer)
         bar.pack(fill="x", pady=(9, 7))
-        ttk.Button(bar, text="＋  Add torrent…", style="Accent.TButton",
-                   command=self._add_torrent).pack(side="left")
-        ttk.Button(bar, text="Paste magnet…",
-                   command=self._paste_magnet).pack(side="left", padx=(8, 0))
-        ttk.Button(bar, text="Settings…",
-                   command=self._open_settings).pack(side="left", padx=(8, 0))
-        ttk.Button(bar, text="Scan folder",
-                   command=self._scan_folder).pack(side="left", padx=(8, 0))
+        self.btn_add = ttk.Button(bar, text="＋  Add torrent…",
+                                 style="Accent.TButton",
+                                 command=self._add_torrent)
+        self.btn_add.pack(side="left")
+        self.btn_paste = ttk.Button(bar, text="Paste magnet…",
+                                   command=self._paste_magnet)
+        self.btn_paste.pack(side="left", padx=(8, 0))
+        self.btn_settings = ttk.Button(bar, text="Settings…",
+                                      command=self._open_settings)
+        self.btn_settings.pack(side="left", padx=(8, 0))
+        self.btn_scan = ttk.Button(bar, text="Scan folder",
+                                  command=self._scan_folder)
+        self.btn_scan.pack(side="left", padx=(8, 0))
+        ToolTip(self.btn_add, "Add a .torrent file (Ctrl+O)")
+        ToolTip(self.btn_paste, "Paste a magnet link (Ctrl+N)")
+        ToolTip(self.btn_settings, "Theme, scan threads, queue and VPN settings (Ctrl+,)")
+        ToolTip(self.btn_scan, "Scan every file in the download folder; large files are scanned in chunks")
         self.active_label = ttk.Label(bar, text="", style="Muted.TLabel")
         self.active_label.pack(side="right")
         self.toolbar = bar
@@ -208,6 +217,7 @@ class TorrentGuardGUI:
                    command=self._open_toast).pack(side="right", padx=(0, 6),
                                                   pady=4)
 
+        ttk.Separator(outer).pack(fill="x", pady=(0, 8))
         jobs_frame = ttk.Frame(outer, style="Panel.TFrame", padding=(12, 8))
         jobs_frame.pack(fill="both", expand=True)
         top = ttk.Frame(jobs_frame, style="Panel.TFrame")
@@ -269,6 +279,17 @@ class TorrentGuardGUI:
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
+        self.empty_state = tk.Frame(wrap, bg=PANEL)
+        tk.Label(self.empty_state, text="No downloads yet",
+                 bg=PANEL, fg=FG,
+                 font=("DejaVu Sans", 15, "bold")).pack()
+        tk.Label(self.empty_state,
+                 text="Add a .torrent or paste a magnet to get started.",
+                 bg=PANEL, fg=MUTED).pack(pady=(4, 10))
+        ttk.Button(self.empty_state, text="＋  Add torrent…",
+                   style="Accent.TButton",
+                   command=self._add_torrent).pack()
+        ToolTip(self.tree, "Double-click a job to resume it; select one for details")
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self._select_changed())
         self.tree.bind("<Double-1>", lambda _e: self._resume_selected())
         self.tree.bind("<Configure>",
@@ -468,15 +489,26 @@ class TorrentGuardGUI:
             ("sandboxed" if bwrap else "unsandboxed", 0 if bwrap else 2),
             (vpn_label, vpn_state),
         ]
+        badge_tips = (
+            "Downloads never upload; sharing is a separate, opt-in seed job.",
+            "Nothing listens on a port; the downloader is outbound-only.",
+            "Every piece was SHA-1 checked against the torrent before writing.",
+            "ClamAV content scanning is active; keygen/PUA signatures are advisories.",
+            "bubblewrap sandbox is available for sharing.",
+            "Optional VPN binding; a configured VPN that is down fails closed.",
+        )
         if len(badges) != len(self._badge_labels):
             for label in self._badge_labels:
                 label.destroy()
             self._badge_labels = []
-            for _text, _state in badges:
+            self._badge_tooltips = []
+            for index, (_text, _state) in enumerate(badges):
                 label = tk.Label(self.badges, font=("DejaVu Sans", 9, "bold"),
                                  bg=PANEL_ALT, fg=OK, padx=9, pady=4)
                 label.pack(side="left", padx=(0, 5))
                 self._badge_labels.append(label)
+                self._badge_tooltips.append(
+                    ToolTip(label, badge_tips[index]))
         for label, (text, state) in zip(self._badge_labels, badges):
             colour = (OK, WARN, BAD)[state]
             label.configure(text=f"● {text}", fg=colour)
@@ -503,6 +535,11 @@ class TorrentGuardGUI:
             selected = self.tree.selection()[0] if self.tree.selection() else ""
             self.tree.delete(*self.tree.get_children())
             glyphs = {"download": "↓ download", "seed": "↑ seed"}
+            if fetched:
+                self.empty_state.place_forget()
+            else:
+                self.empty_state.place(relx=0.5, rely=0.48, anchor="center")
+                self.empty_state.lift()
             for index, job in enumerate(fetched):
                 status = job.get("status", "?")
                 tag = ("running" if status == "running" else
@@ -683,6 +720,8 @@ class TorrentGuardGUI:
                     text += f"   ·   {peers} peer(s) connected"
                 if job.get("files"):
                     text += f"   ·   {job['files']} file(s)"
+                if job.get("live_scan"):
+                    text += "   ·   live scanning finished files"
             elif status == "done":
                 text = (f"complete — {human(downloaded)} downloaded"
                         + (f"   ·   {job['files']} file(s)"
@@ -1269,6 +1308,57 @@ class PeersDialog(tk.Toplevel):
         tree.pack(fill="both", expand=True)
 
 
+class ToolTip:
+    """Small hover hint; no layout changes and no extra dependencies."""
+
+    def __init__(self, widget: tk.Widget, text: str, delay: int = 500) -> None:
+        self.widget = widget
+        self.text = text
+        self.delay = delay
+        self._after = None
+        self._tip = None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+
+    def _schedule(self, _event=None) -> None:
+        self._cancel()
+        self._after = self.widget.after(self.delay, self._show)
+
+    def _cancel(self) -> None:
+        if self._after is not None:
+            try:
+                self.widget.after_cancel(self._after)
+            except tk.TclError:
+                pass
+            self._after = None
+
+    def _show(self) -> None:
+        if self._tip is not None:
+            return
+        try:
+            x = self.widget.winfo_rootx() + 8
+            y = self.widget.winfo_rooty() + self.widget.winfo_height() + 6
+        except tk.TclError:
+            return
+        self._tip = tk.Toplevel(self.widget)
+        self._tip.wm_overrideredirect(True)
+        self._tip.wm_geometry(f"+{x}+{y}")
+        label = tk.Label(self._tip, text=self.text, bg=PANEL_ALT, fg=FG,
+                         padx=8, pady=5, justify="left",
+                         font=("DejaVu Sans", 9))
+        label.pack()
+
+    def _hide(self, _event=None) -> None:
+        self._cancel()
+        if self._tip is not None:
+            try:
+                self._tip.destroy()
+            except tk.TclError:
+                pass
+            self._tip = None
+
+
 class HelpDialog(tk.Toplevel):
     def __init__(self, parent: tk.Misc) -> None:
         super().__init__(parent)
@@ -1514,7 +1604,7 @@ class SettingsWindow(tk.Toplevel):
         self.app = app
         self.title("TorrentGuard — settings")
         self.configure(bg=BG)
-        self.geometry(_dialog_geometry(parent, 840, 580))
+        self.geometry(_dialog_geometry(parent, 840, 640))
         self.minsize(660, 430)
         nb = ttk.Notebook(self)
         self.nb = nb
@@ -1601,6 +1691,12 @@ class SettingsWindow(tk.Toplevel):
                 part.strip().isdigit() for part in night.split("-", 1))):
             night = ""
         s.night = night
+        try:
+            s.scan_workers = max(0, min(32, int(
+                self.scan_workers_var.get() or 0)))
+        except ValueError:
+            s.scan_workers = 0
+        s.scan_adaptive = self.scan_adaptive_var.get()
         iface = self.vpn_var.get().strip()
         s.vpn_iface = iface or None
         s.require_vpn = self.require_vpn_var.get()
@@ -1628,8 +1724,8 @@ class SettingsWindow(tk.Toplevel):
                         style="Panel.TCheckbutton").grid(row=0, column=0,
                                                          columnspan=2, sticky="w")
         self.scan_var = tk.BooleanVar(value=s.scan_after)
-        ttk.Checkbutton(tab, text="Scan finished files with ClamAV when "
-                                  "available", variable=self.scan_var,
+        ttk.Checkbutton(tab, text="Scan files as they finish (and at the "
+                                  "end) with ClamAV", variable=self.scan_var,
                         style="Panel.TCheckbutton").grid(row=1, column=0,
                                                          columnspan=2, sticky="w",
                                                          pady=(4, 0))
@@ -1672,10 +1768,25 @@ class SettingsWindow(tk.Toplevel):
         ttk.Label(tab, text="hours, e.g. 23-7 (empty = any time)",
                   style="PanelMuted.TLabel").grid(row=7, column=2, sticky="w",
                                                   pady=(10, 0))
+        ttk.Label(tab, text="Scan threads", style="Panel.TLabel").grid(
+            row=8, column=0, sticky="w", pady=(14, 0))
+        self.scan_workers_var = tk.StringVar(value=str(s.scan_workers))
+        ttk.Spinbox(tab, from_=0, to=32, width=8,
+                    textvariable=self.scan_workers_var).grid(
+            row=8, column=1, sticky="w", padx=8, pady=(14, 0))
+        ttk.Label(tab, text="0 = auto (¼ cores; 1 when busy)",
+                  style="PanelMuted.TLabel").grid(row=8, column=2,
+                                                  sticky="w", pady=(14, 0))
+        self.scan_adaptive_var = tk.BooleanVar(value=s.scan_adaptive)
+        ttk.Checkbutton(tab, text="Adaptive: use 1 scan thread while the "
+                                  "CPU is under heavy load",
+                        variable=self.scan_adaptive_var,
+                        style="Panel.TCheckbutton").grid(
+            row=9, column=0, columnspan=3, sticky="w", pady=(6, 0))
         ttk.Button(tab, text="Save", command=self._save).grid(
-            row=8, column=0, sticky="w", pady=(18, 0))
+            row=10, column=0, sticky="w", pady=(16, 0))
         self.status_label = ttk.Label(tab, text="", style="PanelMuted.TLabel")
-        self.status_label.grid(row=9, column=0, columnspan=2, sticky="w",
+        self.status_label.grid(row=11, column=0, columnspan=2, sticky="w",
                                pady=(8, 0))
 
     # network / VPN -------------------------------------------------------

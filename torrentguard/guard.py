@@ -69,6 +69,7 @@ class Policy:
     # Set a positive MB value only for a deliberately quick scan.
     clamav_max_file_mb: int = 0
     scan_workers: int = 0              # 0 = one quarter of the system cores
+    scan_adaptive: bool = True         # drop to 1 worker when the CPU is busy
     max_archive_entries: int = 5000
     max_zip_ratio: int = 250
     max_zip_uncompressed: int = 8 * 1024 * 1024 * 1024
@@ -85,7 +86,20 @@ class Policy:
                 return override
         except ValueError:
             pass
-        return max(1, (os.cpu_count() or 1) // 4)
+        cpus = os.cpu_count() or 1
+        quarter = max(1, cpus // 4)
+        if not self.scan_adaptive:
+            return quarter
+        try:
+            load = os.getloadavg()[0]
+        except OSError:
+            return quarter
+        # Playing a game / rendering: leave the machine alone.
+        if load >= cpus * 0.55:
+            return 1
+        if load >= cpus * 0.25:
+            return max(1, quarter // 2)
+        return quarter
 
 
 @dataclass(slots=True)
@@ -128,6 +142,7 @@ class ScanReport:
     not_scanned: int = 0
     advisories: int = 0
     chunked_files: int = 0
+    prescanned: int = 0
     max_file_mb: int = 0
     workers: int = 1
 
@@ -156,6 +171,7 @@ class ScanReport:
             f"content scan : {self.content_scanned}/{len(self.verdicts)} file(s)"
             + (f" ({self.chunked_files} chunked)" if self.chunked_files else ""),
             f"scan workers : {self.workers} (of {os.cpu_count() or 1} cores)",
+            f"pre-scanned  : {self.prescanned} (scanned during download)",
             f"not scanned  : {self.not_scanned} (over size limit)",
             f"cached       : {self.cached}",
             f"clamav       : "
@@ -188,6 +204,7 @@ class ScanReport:
             "type_warnings": self.type_warnings,
             "advisories": self.advisories,
             "chunked_files": self.chunked_files,
+            "prescanned": self.prescanned,
             "content_scanned": self.content_scanned,
             "not_scanned": self.not_scanned,
             "max_file_mb": self.max_file_mb,
@@ -1011,9 +1028,23 @@ def clamav_self_test(clamscan: str, timeout: float = 30.0) -> tuple[bool, str]:
             pass
 
 
+def _tally(report: ScanReport, verdict: Verdict) -> None:
+    if verdict.type_warning:
+        report.type_warnings += 1
+    if verdict.advisory:
+        report.advisories += 1
+    if "chunked" in verdict.clamav:
+        report.chunked_files += 1
+    if verdict.clamav.startswith(("clean", "infected")):
+        report.content_scanned += 1
+    elif verdict.clamav.startswith("skipped"):
+        report.not_scanned += 1
+
+
 def scan_download(root: str, meta: MetaInfo | None = None, *,
                   policy: Policy | None = None,
-                  progress=None, incremental: bool = False) -> ScanReport:
+                  progress=None, incremental: bool = False,
+                  prescanned: dict[str, Verdict] | None = None) -> ScanReport:
     """Scan everything under `root`, apply the policy, write a JSON report."""
     policy = policy or Policy()
     report = ScanReport(root=root, torrent=meta.name if meta else "",
@@ -1095,6 +1126,14 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
     new_cache: dict[str, dict] = {}
     total = len(entries)
     for index, (path, relpath) in enumerate(entries):
+        if prescanned and relpath in prescanned:
+            verdict = prescanned[relpath]
+            report.prescanned += 1
+            _tally(report, verdict)
+            report.verdicts.append(verdict)
+            if progress:
+                progress(index + 1, total, verdict)
+            continue
         if path in skipped:
             info = skipped[path]
             verdict = Verdict(
@@ -1139,16 +1178,7 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
                     }
             except OSError:
                 pass
-        if verdict.type_warning:
-            report.type_warnings += 1
-        if verdict.advisory:
-            report.advisories += 1
-        if "chunked" in verdict.clamav:
-            report.chunked_files += 1
-        if verdict.clamav.startswith(("clean", "infected")):
-            report.content_scanned += 1
-        elif verdict.clamav.startswith("skipped"):
-            report.not_scanned += 1
+        _tally(report, verdict)
         report.verdicts.append(verdict)
         if progress is not None:
             try:

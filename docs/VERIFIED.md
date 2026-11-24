@@ -793,7 +793,40 @@ Known limits: ClamAV is signature/heuristic based, not semantic execution; a
 chunked >2 GiB file loses container context across chunk boundaries (every
 byte is still scanned); a 200 GB folder takes hours; no antivirus is 100%.
 
-## 23. Incident during verification
+## 23. Live per-file scanning, scan-CPU control, icon and UI polish
+
+* **Live scanner** (`livescan.py`): while the download runs, a feeder watches
+  `engine.have`; when every piece overlapping a file is verified, the file is
+  queued to a daemon scanner. It batches up to 32 files (2 s coalescing), runs
+  ClamAV once per batch on the selected workers, applies the policy immediately
+  (quarantine/strip), and stores the verdict. Downloading never blocks.
+  The final `scan_download` receives those verdicts as `prescanned` and only
+  scans leftovers; `pre-scanned` appears in the report/CLI.
+* **Completion math**: a file is complete only when *all* pieces overlapping
+  its byte range are in `have`, so a piece shared with the next file cannot
+  cause a premature scan. Resume/partial torrents work the same way.
+* **Fast-download bug found and fixed**: the feeder task was cancelled as soon
+  as the fast engine finished, losing the last files (`pre-scanned: 0`). It is
+  now awaited for up to 5 s so `engine.done` is observed and every completed
+  file is handed over. Regression assertion: magnet download must print
+  `live scan:`.
+* **Scan CPU control**: `scan_workers` (0 = automatic) and `scan_adaptive` are
+  in Settings → Downloads and in the CLI: `--workers N` / `--no-adaptive`.
+  Automatic is a quarter of the cores (4 on this 16-core machine), halves under
+  moderate load, and drops to **1 worker when load ≥ 55 % of cores**. The
+  setting covers live, final, manual scans and post-download scans. A manual
+  count overrides the load heuristic.
+* **UI polish without behaviour changes**: outer icon corners are now genuinely
+  transparent and rounded (stdlib PNG rewrite, sizes 512/256/64/32; square
+  backup kept), plus an empty-state card, tooltips for toolbar/health/table,
+  a separator under the toolbar, and a clearer scan-thread hint. Layout,
+  job handling, buttons and window fitting are unchanged.
+* **Evidence**: 258 tests pass; a real two-file download printed `live scan: 2
+  file(s) already checked`, final `safe 2 · content scan 2/2 · pre-scanned 2`;
+  the empty-state and scan-thread settings screenshots were rendered and read
+  back; `_save` persisted `scan_workers=4, scan_adaptive=False`.
+
+## 24. Incident during verification
 
 While cleaning up the headless test compositor, a pattern-match killed the
 desktop session's own `kwin_wayland`/`Xwayland` instead of only the test ones.
