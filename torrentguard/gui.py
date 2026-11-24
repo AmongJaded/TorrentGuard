@@ -80,6 +80,8 @@ class TorrentGuardGUI:
         self._job_sig: tuple = ()
         self._log_len = 0
         self._jobs: dict[str, dict] = {}
+        self._known_status: dict[str, str] = {}
+        self._toast_job: dict | None = None
         self._resolving_since = 0.0
         self._build()
         self.root.after(80, self._fit_columns)
@@ -193,6 +195,18 @@ class TorrentGuardGUI:
                    command=self._scan_folder).pack(side="left", padx=(8, 0))
         self.active_label = ttk.Label(bar, text="", style="Muted.TLabel")
         self.active_label.pack(side="right")
+        self.toolbar = bar
+        self.toast = tk.Frame(outer, bg=PANEL_ALT)
+        self.toast_label = tk.Label(self.toast, text="", bg=PANEL_ALT, fg=FG,
+                                    anchor="w", font=("DejaVu Sans", 10, "bold"))
+        self.toast_label.pack(side="left", fill="x", expand=True, padx=12,
+                              pady=6)
+        ttk.Button(self.toast, text="Dismiss",
+                   command=self._hide_toast).pack(side="right", padx=(0, 8),
+                                                  pady=4)
+        ttk.Button(self.toast, text="Open folder", style="Accent.TButton",
+                   command=self._open_toast).pack(side="right", padx=(0, 6),
+                                                  pady=4)
 
         jobs_frame = ttk.Frame(outer, style="Panel.TFrame", padding=(12, 8))
         jobs_frame.pack(fill="both", expand=True)
@@ -473,6 +487,13 @@ class TorrentGuardGUI:
         except Exception:
             fetched = []
         self._jobs = {job["id"]: job for job in fetched}
+        for job in fetched:
+            previous = self._known_status.get(job["id"])
+            if (previous == "running" and job.get("status") == "done"
+                    and job.get("kind") in ("download", "scan", "verify")):
+                self._show_toast(job)
+        self._known_status = {job["id"]: job.get("status", "")
+                              for job in fetched}
         signature = tuple(
             (job["id"], job.get("status"), round(job.get("percent", 0), 1),
              int(job.get("rate", 0) // 1024), job.get("peers", 0))
@@ -889,6 +910,30 @@ class TorrentGuardGUI:
         else:
             self.state.scan_job(job)
         self._refresh_jobs()
+
+    def _show_toast(self, job: dict) -> None:
+        self._toast_job = job
+        kind = job.get("kind")
+        if kind == "scan":
+            detail = (f"{job.get('dangerous', 0)} dangerous, "
+                      f"{job.get('caution', 0)} caution")
+        elif kind == "verify":
+            detail = (f"{job.get('verified_files', 0)}/"
+                      f"{job.get('total_files', 0)} files verified")
+        else:
+            detail = human(job.get("downloaded", 0))
+        self.toast_label.configure(
+            text=f"{job.get('label', 'job')[:60]} finished — {detail}")
+        self.toast.pack(fill="x", pady=(0, 6), after=self.toolbar)
+
+    def _hide_toast(self) -> None:
+        self._toast_job = None
+        self.toast.pack_forget()
+
+    def _open_toast(self) -> None:
+        if self._toast_job is not None:
+            self.state.open_folder(self._toast_job)
+        self._hide_toast()
 
     def _open_report_selected(self) -> None:
         self.state.open_report(self._selected_job())

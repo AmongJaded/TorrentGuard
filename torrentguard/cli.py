@@ -213,10 +213,13 @@ def cmd_download(args: argparse.Namespace) -> int:
         jobs.update(job_id, status="done" if code == 0 else "error")
         from .notify import notify
         label = os.path.basename(args.source.rstrip("/")) or "download"
+        folder = os.path.abspath(os.path.expanduser(args.dir or DEFAULT_DIR))
         if code == 0:
-            notify("TorrentGuard", f"{label}: download finished")
+            notify("TorrentGuard", f"{label}: download finished",
+                   path=folder, label="Open folder")
         else:
-            notify("TorrentGuard", f"{label}: stopped (see job log)")
+            notify("TorrentGuard", f"{label}: stopped (see job log)",
+                   path=folder, label="Open folder")
     return code
 
 
@@ -558,7 +561,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
             from .notify import notify
             notify("TorrentGuard",
                    f"scan: {len(report.dangerous)} dangerous, "
-                   f"{len(report.cautionary)} caution file(s)")
+                   f"{len(report.cautionary)} caution file(s)",
+                   path=target, label="Open folder")
     return 2 if report.dangerous else 0
 
 
@@ -661,7 +665,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
             from .notify import notify
             notify("TorrentGuard",
                    f"verify: {len(missing)} piece(s) missing from "
-                   f"{meta.name[:40]}")
+                   f"{meta.name[:40]}", path=root, label="Open folder")
     return 0 if not missing else 1
 
 
@@ -1215,8 +1219,11 @@ def main(argv: Iterable[str] | None = None) -> int:
             _jobs.update(job_id, **fields)
             if code not in accepted and args.func.__name__ != "cmd_download":
                 from .notify import notify
-                label = (_jobs.load(job_id) or {}).get("label") or "job"
-                notify("TorrentGuard", f"{label}: stopped (exit {code})")
+                job = _jobs.load(job_id) or {}
+                label = job.get("label") or "job"
+                folder = job.get("download_dir") or ""
+                notify("TorrentGuard", f"{label}: stopped (exit {code})",
+                       path=folder, label="Open folder")
         return code
     except (TorrentError, EngineError) as exc:
         print(f"\n{PROG}: {exc}", file=sys.stderr)

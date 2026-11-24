@@ -160,6 +160,11 @@ The main window shows **downloads**, not file lists:
   torrent and reports missing/corrupt pieces with a JSON report; CLI:
   `torrentguard verify file.torrent -d DIR`. Incremental scans reuse unchanged
   files from the last scan (`scan --incremental`).
+* **Clickable notifications.** Completion/failure/scan/verify notifications
+  carry an **Open folder** action; clicking the notification (or its button)
+  opens the download folder. If the desktop doesn’t show notification actions,
+  the app also shows an in-app banner with an **Open folder** button when a
+  running job finishes while the window is open.
 * **Logs, cleanup, settings portability.** *More ▾* has view-log, delete
   data+record, pause all/resume all, quarantine, scan selected. Keyboard:
   `Ctrl+O` add torrent, `Ctrl+N` magnet, `Ctrl+,` settings, `F5` refresh.
