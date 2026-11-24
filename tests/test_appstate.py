@@ -207,6 +207,22 @@ class TestStartJobs(IsolatedStateDir):
         self.assertIn("--isolated", argv)
         self.assertIn("--share-bytes", argv)
 
+    def test_bad_queued_job_does_not_break_the_queue(self):
+        state = AppState(Settings(download_dir=self.tmp))
+        original_start = jobs_mod.start_queued
+        jobs_mod.start_queued = lambda job_id: (_ for _ in ()).throw(
+            ValueError("broken record"))
+        jobs_mod.list_jobs = lambda active_only=False: [
+            {"id": "qbad", "kind": "download", "status": "queued",
+             "started": 1.0}]
+        try:
+            self.assertEqual(state.process_queue(), 0)
+            self.assertTrue(any("failed to start" in line
+                                for line in state.log_lines))
+        finally:
+            jobs_mod.start_queued = original_start
+            jobs_mod.list_jobs = self._orig_list
+
     def test_night_window_queues_instead_of_starting(self):
         state = self._state_with_torrent()
         hour = time.localtime().tm_hour

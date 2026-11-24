@@ -206,12 +206,13 @@ class TorrentGuardGUI:
                        bd=0)
         for label, command in (("Open folder", self._open_folder),
                                ("Scan selected", self._scan_selected),
-                               ("Open scan report", self._open_report_selected),
+                               ("Open report", self._open_report_selected),
                                ("Verify files", self._verify_selected),
                                ("Quarantine…", self._open_quarantine),
                                ("View log", self._open_log_selected),
                                ("Peers…", self._peers_selected),
                                ("Watch folder", self._watch_folder),
+                               ("Keyboard shortcuts…", self._open_help),
                                ("Pause all", self._pause_all),
                                ("Resume all", self._resume_all),
                                ("Delete data + record", self._delete_data_selected),
@@ -234,7 +235,7 @@ class TorrentGuardGUI:
         self.tree = ttk.Treeview(
             wrap, columns=("kind", "name", "status", "percent", "speed", "peers",
                            "downloaded", "added"),
-            show="headings", selectmode="browse", height=5)
+            show="headings", selectmode="browse", height=4)
         for col, label, width in (
                 ("kind", "Kind", 78), ("name", "Name", 310),
                 ("status", "Status", 100), ("percent", "%", 74),
@@ -405,7 +406,10 @@ class TorrentGuardGUI:
 
     def _tick(self) -> None:
         try:
-            self.state.process_queue()
+            try:
+                self.state.process_queue()
+            except Exception:                        # noqa: BLE001
+                pass
             self._refresh_jobs()
             self._refresh_log()
             if self._dirty:
@@ -644,8 +648,9 @@ class TorrentGuardGUI:
             elif status == "paused":
                 text = "paused — press Resume (or double-click) to continue"
             elif status == "queued":
-                text = ("queued — starts when an active download finishes "
-                        "(Settings → Downloads)")
+                reason = job.get("queue_reason") or ""
+                text = "queued — " + (f"{reason}; " if reason else "")
+                text += "starts automatically (Settings → Downloads)"
             elif status == "stopped":
                 text = ("stopped — press Resume to continue from the last "
                         "saved pieces, or Restart to run it again")
@@ -887,6 +892,9 @@ class TorrentGuardGUI:
 
     def _open_report_selected(self) -> None:
         self.state.open_report(self._selected_job())
+
+    def _open_help(self) -> None:
+        HelpDialog(self.root)
 
     def _watch_folder(self) -> None:
         job_id = self.state.watch_folder()
@@ -1186,6 +1194,38 @@ class PeersDialog(tk.Toplevel):
         tree.pack(fill="both", expand=True)
 
 
+class HelpDialog(tk.Toplevel):
+    def __init__(self, parent: tk.Misc) -> None:
+        super().__init__(parent)
+        self.title("Keyboard shortcuts")
+        self.configure(bg=BG)
+        self.geometry(_dialog_geometry(parent, 520, 360))
+        self.transient(parent)
+        body = ttk.Frame(self, style="Panel.TFrame", padding=16)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="Keyboard shortcuts", style="JobTitle.TLabel").pack(
+            anchor="w")
+        rows = (
+            ("Ctrl+O", "Add a .torrent"),
+            ("Ctrl+N", "Paste a magnet link"),
+            ("Ctrl+,", "Open Settings"),
+            ("F5", "Refresh jobs"),
+            ("Double-click a job", "Resume / continue it"),
+            ("Tab / Shift+Tab", "Move between controls"),
+            ("Esc", "Close a dialog"),
+        )
+        for keys, action in rows:
+            row = ttk.Frame(body, style="Panel.TFrame")
+            row.pack(fill="x", pady=(6, 0))
+            tk.Label(row, text=keys, bg=PANEL, fg=ACCENT, width=20,
+                     anchor="w", font=("DejaVu Sans Mono", 10, "bold")).pack(
+                side="left")
+            tk.Label(row, text=action, bg=PANEL, fg=FG, anchor="w").pack(
+                side="left")
+        ttk.Button(body, text="Close", command=self.destroy).pack(
+            side="bottom", anchor="e", pady=(14, 0))
+
+
 class LogDialog(tk.Toplevel):
     def __init__(self, parent: tk.Misc, job: dict) -> None:
         super().__init__(parent)
@@ -1201,7 +1241,7 @@ class LogDialog(tk.Toplevel):
         wrap = ttk.Frame(self, style="Panel.TFrame", padding=(12, 8))
         wrap.pack(fill="both", expand=True)
         self.text = tk.Text(wrap, bg=FIELD, fg=FG, relief="flat",
-                            font=("DejaVu Sans Mono", 9), wrap="none",
+                            font=("DejaVu Sans Mono", 9), wrap="word",
                             insertbackground=FG, borderwidth=0)
         scroll = ttk.Scrollbar(wrap, orient="vertical",
                                command=self.text.yview)
@@ -1213,21 +1253,37 @@ class LogDialog(tk.Toplevel):
         ttk.Button(foot, text="Close", command=self.destroy).pack(side="right")
         ttk.Button(foot, text="Refresh", command=self._load).pack(
             side="right", padx=6)
+        self._mtime = None
         self._load()
+        self._auto()
 
     def _load(self) -> None:
         path = str(self.job.get("log") or "")
         lines = []
         try:
+            self._mtime = os.path.getmtime(path)
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 lines = fh.readlines()[-500:]
         except OSError as exc:
+            self._mtime = None
             lines = [f"cannot read log: {exc}\n"]
         self.text.configure(state="normal")
         self.text.delete("1.0", "end")
         self.text.insert("1.0", "".join(lines))
         self.text.configure(state="disabled")
         self.text.see("end")
+
+    def _auto(self) -> None:
+        try:
+            path = str(self.job.get("log") or "")
+            stamp = os.path.getmtime(path)
+            if stamp != self._mtime:
+                self._load()
+            self.after(2000, self._auto)
+        except tk.TclError:
+            pass
+        except OSError:
+            self.after(2000, self._auto)
 
 
 class QuarantineDialog(tk.Toplevel):

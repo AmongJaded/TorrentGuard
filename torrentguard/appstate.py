@@ -143,6 +143,12 @@ class AppState:
             self.log("import failed: not a settings file")
             return False
         self.save_settings()
+        try:
+            import shutil
+            shutil.copy2(config_mod.CONFIG_PATH,
+                         config_mod.CONFIG_PATH + ".bak")
+        except OSError:
+            pass
         config_mod.apply_dict(self.settings, data)
         self.save_settings()
         self.log(f"settings imported from {path}")
@@ -391,12 +397,14 @@ class AppState:
         limit = int(self.settings.max_active_downloads or 0)
         allowed, why = self.schedule_allows()
         if limit > 0 and len(running) >= limit:
+            queued_extra = dict(extra, queue_reason="active limit reached")
             job = jobs.enqueue(argv, kind="download",
-                               label=self.meta.name[:60], extra=extra)
+                               label=self.meta.name[:60], extra=queued_extra)
             self.log(f"queued as job {job['id']} ({len(running)}/{limit} active)")
         elif not allowed:
+            queued_extra = dict(extra, queue_reason=why)
             job = jobs.enqueue(argv, kind="download",
-                               label=self.meta.name[:60], extra=extra)
+                               label=self.meta.name[:60], extra=queued_extra)
             self.log(f"queued as job {job['id']} — {why}")
         else:
             job = jobs.spawn(argv, kind="download",
@@ -462,7 +470,14 @@ class AppState:
         slots = len(queued) if limit <= 0 else max(0, limit - len(running))
         started = 0
         for job in queued[:slots]:
-            if jobs.start_queued(job["id"]) is not None:
+            try:
+                started_job = jobs.start_queued(job["id"])
+            except Exception as exc:                 # noqa: BLE001
+                jobs.update(job["id"], status="error",
+                            error=f"could not start queued job: {exc}")
+                self.log(f"queued job {job['id']} failed to start: {exc}")
+                continue
+            if started_job is not None:
                 started += 1
                 self.log(f"started queued job {job['id']}")
         if started:
