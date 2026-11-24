@@ -205,6 +205,16 @@ class TestStartJobs(IsolatedStateDir):
         self.assertIn("--isolated", argv)
         self.assertIn("--share-bytes", argv)
 
+    def test_scan_after_can_be_chosen_per_download(self):
+        state = self._state_with_torrent()
+        state.start_download(scan_after=False)
+        self.assertIn("--no-scan", self.spawned[-1]["argv"])
+        state.phase = Phase.SELECTING
+        state.start_download(scan_after=True)
+        self.assertNotIn("--no-scan", self.spawned[-1]["argv"])
+        self.assertFalse(self.spawned[-2]["extra"]["scan_after"])
+        self.assertTrue(self.spawned[-1]["extra"]["scan_after"])
+
     def test_scan_folder_spawns_job(self):
         state = AppState(Settings(download_dir=self.tmp))
         job = state.scan_folder()
@@ -220,6 +230,43 @@ class TestStartJobs(IsolatedStateDir):
         self.assertEqual(job, "job-test")
         argv = self.spawned[-1]["argv"]
         self.assertEqual(argv[argv.index("scan") + 1], folder)
+
+
+class TestCleanup(IsolatedStateDir):
+    def _job(self, job_id="del1", **extra):
+        job = {"id": job_id, "kind": "download", "label": "demo",
+               "pid": 1, "started": time.time(), "status": "done",
+               "download_dir": self.tmp, "source": "x.torrent"}
+        job.update(extra)
+        jobs_mod._write(job)
+        return job
+
+    def test_delete_data_removes_folder_and_record(self):
+        state = AppState(Settings(download_dir=self.tmp))
+        target = os.path.join(self.tmp, "demo")
+        os.makedirs(target)
+        with open(os.path.join(target, "f.bin"), "w") as fh:
+            fh.write("x")
+        self._job(data_path=target)
+        ok, message = state.delete_data("del1")
+        self.assertTrue(ok, message)
+        self.assertFalse(os.path.exists(target))
+        self.assertIsNone(jobs_mod.load("del1"))
+
+    def test_delete_data_refuses_running_job(self):
+        state = AppState(Settings(download_dir=self.tmp))
+        self._job(status="running")
+        ok, message = state.delete_data("del1")
+        self.assertFalse(ok)
+        self.assertIn("stop", message)
+        self.assertIsNotNone(jobs_mod.load("del1"))
+
+    def test_duplicate_jobs_use_the_same_source(self):
+        _, raw, _ = build([(["a.mkv"], b"a" * 500)])
+        state = AppState(Settings(download_dir=self.tmp))
+        state.resolve(write_torrent(raw, self.tmp))
+        self._job(source=state.torrent_path, status="done")
+        self.assertEqual(len(state.duplicate_jobs()), 1)
 
 
 class TestDisplayHelpers(unittest.TestCase):

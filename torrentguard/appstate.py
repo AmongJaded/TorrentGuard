@@ -272,19 +272,68 @@ class AppState:
                 return False, f"VPN guard: {reason}"
         return True, ""
 
-    def start_download(self) -> str:
+    def duplicate_jobs(self) -> list[dict]:
+        if not self.torrent_path:
+            return []
+        return [job for job in self.jobs()
+                if job.get("source") == self.torrent_path
+                and job.get("status") in ("running", "paused", "done")]
+
+    def data_path_for(self, job: dict) -> str:
+        folder = job.get("download_dir") or self.settings.download_dir
+        return job.get("data_path") or os.path.join(
+            folder, job.get("label") or "")
+
+    def delete_data(self, job_id: str) -> tuple[bool, str]:
+        """Delete one download's data (and its record); never running jobs."""
+        job = self.job(job_id)
+        if job is None:
+            return False, "no such job"
+        if job.get("status") in ("running", "paused"):
+            return False, "stop the job first"
+        if job.get("kind") not in (None, "download"):
+            return False, "only downloaded files are removed here"
+        folder = os.path.abspath(job.get("download_dir")
+                                 or self.settings.download_dir)
+        target = os.path.abspath(self.data_path_for(job))
+        if not target.startswith(folder + os.sep):
+            return False, "refusing to delete outside the download folder"
+        import shutil
+        try:
+            if os.path.islink(target):
+                os.unlink(target)
+            elif os.path.isdir(target):
+                shutil.rmtree(target)
+            elif os.path.exists(target):
+                os.unlink(target)
+            else:
+                jobs.remove(job_id)
+                self.log(f"record removed (data was already gone): {job_id}")
+                self._changed()
+                return True, target
+        except OSError as exc:
+            return False, f"delete failed: {exc}"
+        jobs.remove(job_id)
+        self.log(f"deleted data and record: {target}")
+        if self.selected_job == job_id:
+            self.selected_job = ""
+        self._changed()
+        return True, target
+
+    def start_download(self, *, scan_after: bool | None = None) -> str:
         ok, reason = self.can_start()
         if not ok:
             self.log(f"cannot start: {reason}")
             return ""
         assert self.meta is not None
+        scan = self.settings.scan_after if scan_after is None else bool(scan_after)
         argv = [sys.executable, "-m", "torrentguard", "download",
                 self.torrent_path, "-d", self.settings.download_dir,
                 "--yes", "--quiet",
                 "--files", ",".join(str(n) for n in self.selected_numbers())]
         if self.settings.max_download_kbps:
             argv += ["--max-download", str(self.settings.max_download_kbps)]
-        if not self.settings.scan_after:
+        if not scan:
             argv.append("--no-scan")
         if self.settings.quarantine_caution:
             argv.append("--quarantine-caution")
@@ -299,7 +348,10 @@ class AppState:
                          label=self.meta.name[:60], extra_env=env,
                          extra={"source": self.torrent_path,
                                 "download_dir": self.settings.download_dir,
+                                "data_path": os.path.join(
+                                    self.settings.download_dir, self.meta.name),
                                 "files": len(self.selected_numbers()),
+                                "scan_after": bool(scan),
                                 "size": self.selected_bytes()})
         self.selected_job = job["id"]
         self.phase = Phase.RUNNING

@@ -1095,6 +1095,10 @@ def main(argv: Iterable[str] | None = None) -> int:
             if code not in accepted and not (_jobs.load(job_id) or {}).get("error"):
                 fields["error"] = f"exited with code {code}"
             _jobs.update(job_id, **fields)
+            if code not in accepted and args.func.__name__ != "cmd_download":
+                from .notify import notify
+                label = (_jobs.load(job_id) or {}).get("label") or "job"
+                notify("TorrentGuard", f"{label}: stopped (exit {code})")
         return code
     except (TorrentError, EngineError) as exc:
         print(f"\n{PROG}: {exc}", file=sys.stderr)

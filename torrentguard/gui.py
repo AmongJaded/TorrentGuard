@@ -204,7 +204,9 @@ class TorrentGuardGUI:
                                ("Scan selected", self._scan_selected),
                                ("Open scan report", self._open_report_selected),
                                ("Quarantine…", self._open_quarantine),
+                               ("View log", self._open_log_selected),
                                ("Peers…", self._peers_selected),
+                               ("Delete data + record", self._delete_data_selected),
                                ("Remove record", self._remove_selected),
                                ("Clear finished", self._clear_finished)):
             menu.add_command(label=label, command=command)
@@ -834,6 +836,27 @@ class TorrentGuardGUI:
     def _open_report_selected(self) -> None:
         self.state.open_report(self._selected_job())
 
+    def _open_log_selected(self) -> None:
+        job = self._selected_job()
+        if job:
+            LogDialog(self.root, job)
+
+    def _delete_data_selected(self) -> None:
+        job = self._selected_job()
+        if not job:
+            return
+        path = self.state.data_path_for(job)
+        if not messagebox.askyesno(
+                "Delete data and record",
+                f"Permanently delete this download and its record?\n\n{path}"):
+            return
+        ok, message = self.state.delete_data(job["id"])
+        if ok:
+            self._job_sig = ()
+            self._refresh_jobs()
+        else:
+            messagebox.showerror("TorrentGuard", message)
+
     def _open_quarantine(self) -> None:
         QuarantineDialog(self.root, self.state)
 
@@ -959,6 +982,13 @@ class FileSelectDialog(tk.Toplevel):
         self.tree.tag_configure("off", foreground=MUTED)
         self.tree.bind("<ButtonRelease-1>", self._clicked)
 
+        scanrow = ttk.Frame(self, style="Panel.TFrame", padding=(12, 0, 12, 8))
+        scanrow.pack(fill="x")
+        self.scan_var = tk.BooleanVar(value=self.state.settings.scan_after)
+        ttk.Checkbutton(scanrow, text="Scan this download when it finishes",
+                        variable=self.scan_var,
+                        style="Panel.TCheckbutton").pack(side="left")
+
         foot = ttk.Frame(self, style="Panel.TFrame", padding=12)
         foot.pack(fill="x")
         self.start_btn = ttk.Button(foot, text="Download selected",
@@ -1024,7 +1054,13 @@ class FileSelectDialog(tk.Toplevel):
         if not ok:
             messagebox.showinfo("TorrentGuard", reason)
             return
-        self.job_id = self.state.start_download()
+        duplicates = self.state.duplicate_jobs()
+        if duplicates and not messagebox.askyesno(
+                "Already in the list",
+                f"This torrent is already in the downloads list "
+                f"({len(duplicates)} job(s)). Download it again anyway?"):
+            return
+        self.job_id = self.state.start_download(scan_after=self.scan_var.get())
         self.started = bool(self.job_id)
         if not self.started:
             messagebox.showerror("TorrentGuard",
@@ -1066,6 +1102,50 @@ class PeersDialog(tk.Toplevel):
                 "yes" if peer.get("choked") else "no",
                 peer.get("pending", 0)))
         tree.pack(fill="both", expand=True)
+
+
+class LogDialog(tk.Toplevel):
+    def __init__(self, parent: tk.Misc, job: dict) -> None:
+        super().__init__(parent)
+        self.job = job
+        self.title(f"Log — {job.get('label', '')[:60]}")
+        self.configure(bg=BG)
+        self.geometry(_dialog_geometry(parent, 860, 540))
+        self.minsize(560, 320)
+        head = ttk.Frame(self, style="Panel.TFrame", padding=12)
+        head.pack(fill="x")
+        ttk.Label(head, text=str(job.get("log") or "no log"),
+                  style="PanelMuted.TLabel").pack(anchor="w")
+        wrap = ttk.Frame(self, style="Panel.TFrame", padding=(12, 8))
+        wrap.pack(fill="both", expand=True)
+        self.text = tk.Text(wrap, bg=FIELD, fg=FG, relief="flat",
+                            font=("DejaVu Sans Mono", 9), wrap="none",
+                            insertbackground=FG, borderwidth=0)
+        scroll = ttk.Scrollbar(wrap, orient="vertical",
+                               command=self.text.yview)
+        self.text.configure(yscrollcommand=scroll.set, state="disabled")
+        self.text.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        foot = ttk.Frame(self, style="Panel.TFrame", padding=12)
+        foot.pack(fill="x")
+        ttk.Button(foot, text="Close", command=self.destroy).pack(side="right")
+        ttk.Button(foot, text="Refresh", command=self._load).pack(
+            side="right", padx=6)
+        self._load()
+
+    def _load(self) -> None:
+        path = str(self.job.get("log") or "")
+        lines = []
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                lines = fh.readlines()[-500:]
+        except OSError as exc:
+            lines = [f"cannot read log: {exc}\n"]
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", "".join(lines))
+        self.text.configure(state="disabled")
+        self.text.see("end")
 
 
 class QuarantineDialog(tk.Toplevel):
