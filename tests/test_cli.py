@@ -21,6 +21,14 @@ def run_cli(*args, env_extra=None, stdin=None):
                           timeout=180, input=stdin)
 
 
+class TestScanJobSemantics(unittest.TestCase):
+    def test_scan_accepts_findings_exit_code(self):
+        parser = cli.build_parser()
+        args = parser.parse_args(["scan", "/tmp"])
+        self.assertEqual(set(args.job_ok_codes), {0, 2})
+        self.assertEqual(args.func.__name__, "cmd_scan")
+
+
 class TestFinalProgress(unittest.TestCase):
     def test_completed_snapshot_clears_live_numbers(self):
         history = [1000, 2000]

@@ -201,6 +201,8 @@ class TorrentGuardGUI:
                        activebackground=SELECTION, activeforeground=FG,
                        bd=0)
         for label, command in (("Open folder", self._open_folder),
+                               ("Scan selected", self._scan_selected),
+                               ("Open scan report", self._open_report_selected),
                                ("Peers…", self._peers_selected),
                                ("Remove record", self._remove_selected),
                                ("Clear finished", self._clear_finished)):
@@ -534,7 +536,26 @@ class TorrentGuardGUI:
         self.job_title.configure(
             text=f"{job.get('label', '?')}   ·   "
                  f"{'sharing' if kind == 'seed' and status == 'running' else 'complete' if status == 'done' else status}")
-        if kind not in ("download", "seed"):
+        if kind == "scan":
+            dangerous = int(job.get("dangerous", 0) or 0)
+            caution = int(job.get("caution", 0) or 0)
+            if status == "done":
+                text = f"scan finished — {dangerous} dangerous · {caution} caution"
+                if job.get("scan_errors"):
+                    text += f" · {job['scan_errors']} read error(s)"
+                if job.get("report"):
+                    text += " · report saved"
+            elif status == "error":
+                text = f"scan failed: {job.get('error') or 'see the job log'}"
+            else:
+                text = {"paused": "scan paused",
+                        "stopped": "scan stopped — Restart or run Scan selected"
+                        }.get(status, f"scan {status}")
+            for _frame, value in (self.card_speed, self.card_peers,
+                                  self.card_downloaded, self.card_eta):
+                value.configure(text="—")
+            percent = 0.0
+        elif kind not in ("download", "seed"):
             text = ({"paused": "paused — press Resume (or double-click) "
                                "to continue",
                      "stopped": "stopped — Resume continues, Restart runs it "
@@ -587,6 +608,8 @@ class TorrentGuardGUI:
             self.card_eta[1].configure(text="—")
             percent = 0.0
         colour = (BAD if status in ("error", "failed") else
+                  BAD if kind == "scan" and status == "done"
+                  and int(job.get("dangerous", 0) or 0) else
                   OK if status == "done" else
                   WARN if status in ("paused",) else
                   WARN if (kind == "download" and peers == 0
@@ -778,6 +801,19 @@ class TorrentGuardGUI:
     def _scan_folder(self) -> None:
         self.state.scan_folder()
         self._refresh_jobs()
+
+    def _scan_selected(self) -> None:
+        job = self._selected_job()
+        if not job:
+            return
+        if job.get("kind") == "scan":
+            self.state.scan_folder()
+        else:
+            self.state.scan_job(job)
+        self._refresh_jobs()
+
+    def _open_report_selected(self) -> None:
+        self.state.open_report(self._selected_job())
 
     def _open_settings(self) -> None:
         SettingsWindow(self.root, self.state, self)

@@ -212,6 +212,15 @@ class TestStartJobs(IsolatedStateDir):
         self.assertEqual(self.spawned[-1]["kind"], "scan")
         self.assertIn("scan", self.spawned[-1]["argv"])
 
+    def test_scan_job_uses_the_torrent_folder(self):
+        state = AppState(Settings(download_dir=self.tmp))
+        folder = os.path.join(self.tmp, "demo")
+        os.makedirs(folder)
+        job = state.scan_job({"label": "demo", "download_dir": self.tmp})
+        self.assertEqual(job, "job-test")
+        argv = self.spawned[-1]["argv"]
+        self.assertEqual(argv[argv.index("scan") + 1], folder)
+
 
 class TestDisplayHelpers(unittest.TestCase):
     def test_human(self):

@@ -131,6 +131,11 @@ The main window shows **downloads**, not file lists:
 * **Themes.** Settings → Appearance offers Midnight, Graphite, Nord and
   Daylight; the choice applies instantly and is remembered in
   `~/.config/torrentguard/settings.json` ([light theme](docs/screenshots/main-jobs-light.png)).
+* **Scans report findings, they don't "fail".** *Scan folder*, or **More ▾ →
+  Scan selected** for one finished download, runs in the background. The job
+  records how many dangerous/caution files were found and where the JSON report
+  is; a scan that finds dangers is a completed scan, not an error, and sends a
+  notification. **More ▾ → Open scan report** opens the report.
 * **No stale numbers at the finish line.** When a download completes, the job
   record is rewritten with the final snapshot: 100 %, zero speed/peers, no ETA,
   the final size and an empty peer list. The UI also ignores live counters for

@@ -656,7 +656,34 @@ peers_detail=0 eta=None`, and the completed screenshot shows
 `tests/test_cli.py::TestFinalProgress` (complete + partial snapshots).
 Full suite: **212 tests pass**.
 
-## 19. Incident during verification
+## 19. A successful scan with findings looked like a failure
+
+The GUI marked an ordinary scan as `error` with an empty message. The scan had
+actually completed: it found **32 dangerous and 174 caution** files and wrote a
+report. `cmd_scan` exits 2 when `report.dangerous` is non-empty (a scripting
+contract covered by a test), but the generic job wrapper marked the job done
+only for exit code 0.
+
+Fix:
+
+* the scan subcommand declares `job_ok_codes = {0, 2}`; the wrapper records
+  `done` for code 2 and, for other commands, stores `exited with code N` as the
+  error instead of leaving it blank;
+* `cmd_scan` writes `dangerous`, `caution`, `scan_errors` and `report` into the
+  job record and sends a notification when dangers are found;
+* the GUI shows `scan finished — N dangerous · M caution · report saved` (red
+  when dangers exist), leaves the download cards empty, and adds **Scan
+  selected** (only that torrent's folder) and **Open scan report** to the More
+  menu;
+* `AppState.scan_job()` scans `<download_dir>/<torrent name>` when that folder
+  exists, instead of re-scanning the whole library.
+
+Verified live: a scan job over a temp folder containing a `.dll` finished
+`status=done dangerous=1 report=<json>`; the report exists; the screenshot shows
+the red findings summary. Regression tests: the scan parser's accepted exit
+codes and `scan_job` path selection. Full suite: **214 tests pass**.
+
+## 20. Incident during verification
 
 While cleaning up the headless test compositor, a pattern-match killed the
 desktop session's own `kwin_wayland`/`Xwayland` instead of only the test ones.

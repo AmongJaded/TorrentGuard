@@ -512,6 +512,21 @@ def cmd_scan(args: argparse.Namespace) -> int:
                           clamav=args.clamav or None)
     report = guard.scan_download(target, None, policy=policy)
     print(report.summary())
+    job_id = os.environ.get("TG_JOB_ID", "")
+    if job_id:
+        from . import jobs as jobs_mod
+        jobs_mod.update(
+            job_id,
+            dangerous=len(report.dangerous),
+            caution=len(report.cautionary),
+            scan_errors=len(report.errors),
+            report=report.report_path,
+        )
+        if report.dangerous:
+            from .notify import notify
+            notify("TorrentGuard",
+                   f"scan: {len(report.dangerous)} dangerous, "
+                   f"{len(report.cautionary)} caution file(s)")
     return 2 if report.dangerous else 0
 
 
@@ -902,7 +917,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("path")
     p_scan.add_argument("--quarantine-caution", action="store_true")
     p_scan.add_argument("--clamav", default=None)
-    p_scan.set_defaults(func=cmd_scan)
+    p_scan.set_defaults(func=cmd_scan, job_ok_codes={0, 2})
 
     p_audit = sub.add_parser("audit", help="show network/attack-surface report")
     p_audit.add_argument("--require-vpn", action="store_true")
@@ -974,7 +989,11 @@ def main(argv: Iterable[str] | None = None) -> int:
         code = int(args.func(args) or 0)
         if job_id:
             from . import jobs as _jobs
-            _jobs.update(job_id, status="done" if code == 0 else "error")
+            accepted = getattr(args, "job_ok_codes", (0,))
+            fields = {"status": "done" if code in accepted else "error"}
+            if code not in accepted and not (_jobs.load(job_id) or {}).get("error"):
+                fields["error"] = f"exited with code {code}"
+            _jobs.update(job_id, **fields)
         return code
     except (TorrentError, EngineError) as exc:
         print(f"\n{PROG}: {exc}", file=sys.stderr)

@@ -368,18 +368,7 @@ class AppState:
         if not os.path.isdir(folder):
             self.log(f"folder does not exist yet: {folder}")
             return
-        import shutil
-        import subprocess
-        for opener in ("xdg-open", "kioclient6", "kioclient"):
-            exe = shutil.which(opener)
-            if exe:
-                try:
-                    subprocess.Popen([exe, folder], stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL)
-                    return
-                except OSError:
-                    continue
-        self.log(f"downloads are in {folder}")
+        self._open_path(folder)
 
     def share_job(self, job: dict) -> str:
         """Share a finished download (upload only, sandboxed)."""
@@ -420,8 +409,8 @@ class AppState:
         self._changed()
         return share["id"]
 
-    def scan_folder(self) -> str:
-        folder = self.settings.download_dir
+    def scan_path(self, folder: str) -> str:
+        folder = os.path.abspath(folder)
         if not os.path.isdir(folder):
             self.log(f"no such folder: {folder}")
             return ""
@@ -432,6 +421,39 @@ class AppState:
         self.log(f"scanning {folder} as job {job['id']}")
         self._changed()
         return job["id"]
+
+    def scan_folder(self) -> str:
+        return self.scan_path(self.settings.download_dir)
+
+    def scan_job(self, job: dict) -> str:
+        """Scan only the completed download's own folder when it has one."""
+        folder = job.get("download_dir") or self.settings.download_dir
+        name = job.get("label") or ""
+        candidate = os.path.join(folder, name)
+        if candidate and os.path.isdir(candidate):
+            folder = candidate
+        return self.scan_path(folder)
+
+    def open_report(self, job: dict | None) -> None:
+        path = (job or {}).get("report") or ""
+        if not (path and os.path.isfile(path)):
+            self.log("this job has no scan report")
+            return
+        self._open_path(path)
+
+    def _open_path(self, path: str) -> None:
+        import shutil
+        import subprocess
+        for opener in ("xdg-open", "kioclient6", "kioclient"):
+            exe = shutil.which(opener)
+            if exe:
+                try:
+                    subprocess.Popen([exe, path], stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL)
+                    return
+                except OSError:
+                    continue
+        self.log(f"file is at {path}")
 
     # -- display helpers -------------------------------------------------
     def job_progress_text(self, job: dict | None) -> str:
