@@ -529,6 +529,141 @@ def apply_policy(root: str, verdict: Verdict, path: str, policy: Policy) -> None
             pass
 
 
+@dataclass(slots=True)
+class QuarantineEntry:
+    root: str
+    name: str
+    path: str
+    relpath: str
+    risk: int
+    reasons: list[str]
+    size: int
+    has_file: bool
+
+    @property
+    def risk_label(self) -> str:
+        return {0: "safe", 1: "caution", 2: "danger"}.get(self.risk, "unknown")
+
+
+def quarantine_roots(root: str, recursive: bool = False) -> list[str]:
+    """Quarantine directories under root (the root one, or all of them)."""
+    direct = os.path.join(root, QUARANTINE_DIRNAME)
+    if not recursive:
+        return [direct] if os.path.isdir(direct) else []
+    found = []
+    for dirpath, dirnames, _files in os.walk(root):
+        if QUARANTINE_DIRNAME in dirnames:
+            found.append(os.path.join(dirpath, QUARANTINE_DIRNAME))
+            dirnames.remove(QUARANTINE_DIRNAME)
+    return found
+
+
+def list_quarantine(root: str, recursive: bool = False) -> list[QuarantineEntry]:
+    entries: list[QuarantineEntry] = []
+    for qdir in quarantine_roots(root, recursive=recursive):
+        owner = os.path.dirname(qdir)
+        try:
+            names = sorted(os.listdir(qdir))
+        except OSError:
+            continue
+        seen = set()
+        for name in names:
+            if name.endswith(".json"):
+                continue
+            path = os.path.join(qdir, name)
+            sidecar = path + ".json"
+            data = {}
+            try:
+                with open(sidecar, encoding="utf-8") as fh:
+                    data = json.load(fh)
+            except (OSError, ValueError):
+                data = {}
+            seen.add(name)
+            entries.append(QuarantineEntry(
+                root=owner, name=name, path=path,
+                relpath=str(data.get("relpath") or name),
+                risk=int(data.get("risk", 2)),
+                reasons=list(data.get("reasons") or []),
+                size=os.path.getsize(path) if os.path.isfile(path) else 0,
+                has_file=os.path.isfile(path),
+            ))
+        for name in names:
+            if name.endswith(".json") and name[:-5] not in seen:
+                path = os.path.join(qdir, name[:-5])
+                try:
+                    with open(os.path.join(qdir, name), encoding="utf-8") as fh:
+                        data = json.load(fh)
+                except (OSError, ValueError):
+                    data = {}
+                entries.append(QuarantineEntry(
+                    root=owner, name=name[:-5], path=path,
+                    relpath=str(data.get("relpath") or name[:-5]),
+                    risk=int(data.get("risk", 2)),
+                    reasons=list(data.get("reasons") or []),
+                    size=0, has_file=False))
+    return entries
+
+
+def restore_quarantine(root: str, name: str) -> tuple[bool, str]:
+    """Move one quarantined file back, without execute permission."""
+    if not name or os.path.basename(name) != name or name in (".", ".."):
+        return False, "invalid quarantine name"
+    qdir = os.path.join(root, QUARANTINE_DIRNAME)
+    source = os.path.join(qdir, name)
+    sidecar = source + ".json"
+    if not os.path.isfile(source):
+        return False, "no quarantined data for this entry"
+    try:
+        with open(sidecar, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return False, "missing or unreadable quarantine metadata"
+    relpath = str(data.get("relpath") or "").strip()
+    if not relpath:
+        return False, "quarantine metadata has no original path"
+    dest = os.path.normpath(os.path.join(root, relpath))
+    base = os.path.normpath(root) + os.sep
+    if not dest.startswith(base):
+        return False, "refusing to restore outside the download folder"
+    if os.path.lexists(dest):
+        return False, f"destination already exists: {relpath}"
+    try:
+        os.chmod(source, 0o600)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        shutil.move(source, dest)
+        os.chmod(dest, 0o600)      # never restore execute bits
+    except OSError as exc:
+        return False, f"restore failed: {exc}"
+    try:
+        os.unlink(sidecar)
+    except OSError:
+        pass
+    return True, relpath
+
+
+def delete_quarantine(root: str, name: str) -> tuple[bool, str]:
+    if not name or os.path.basename(name) != name or name in (".", ".."):
+        return False, "invalid quarantine name"
+    qdir = os.path.join(root, QUARANTINE_DIRNAME)
+    source = os.path.join(qdir, name)
+    sidecar = source + ".json"
+    removed = False
+    try:
+        if os.path.lexists(source):
+            try:
+                os.chmod(source, 0o600)
+            except OSError:
+                pass
+            os.unlink(source)
+            removed = True
+        if os.path.lexists(sidecar):
+            os.unlink(sidecar)
+            removed = True
+    except OSError as exc:
+        return False, f"delete failed: {exc}"
+    return (True, "deleted") if removed else (False, "nothing to delete")
+
+
 def scan_download(root: str, meta: MetaInfo | None = None, *,
                   policy: Policy | None = None,
                   progress=None) -> ScanReport:

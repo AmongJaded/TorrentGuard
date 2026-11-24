@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -19,6 +20,24 @@ def run_cli(*args, env_extra=None, stdin=None):
     return subprocess.run([sys.executable, "-m", "torrentguard", *args],
                           capture_output=True, text=True, env=env,
                           timeout=180, input=stdin)
+
+
+class TestQuarantineCli(unittest.TestCase):
+    def test_scan_list_restore(self):
+        root = tempfile.mkdtemp(prefix="tg-qcli-")
+        with open(os.path.join(root, "evil.dll"), "wb") as fh:
+            fh.write(b"MZ" + b"x" * 400)
+        scanned = run_cli("scan", root)
+        self.assertEqual(scanned.returncode, 2)
+        listed = run_cli("quarantine", root, "--json")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        entries = json.loads(listed.stdout)
+        entry = [e for e in entries if e["relpath"] == "evil.dll"][0]
+        restored = run_cli("quarantine", root, "--restore", entry["name"])
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(root, "evil.dll")))
+        self.assertEqual(oct(os.stat(os.path.join(root, "evil.dll")).st_mode
+                             & 0o777), "0o600")
 
 
 class TestScanJobSemantics(unittest.TestCase):

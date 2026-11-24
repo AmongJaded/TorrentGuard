@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import shutil
 import sys
@@ -510,13 +511,42 @@ def cmd_scan(args: argparse.Namespace) -> int:
         return 1
     policy = guard.Policy(quarantine_caution=args.quarantine_caution,
                           clamav=args.clamav or None)
-    report = guard.scan_download(target, None, policy=policy)
-    print(report.summary())
     job_id = os.environ.get("TG_JOB_ID", "")
+    jobs_mod = None
     if job_id:
         from . import jobs as jobs_mod
+    live = {"dangerous": 0, "caution": 0, "last": 0.0}
+
+    def progress(done: int, total: int, verdict) -> None:
+        if verdict.risk >= 2:
+            live["dangerous"] += 1
+        elif verdict.risk == 1:
+            live["caution"] += 1
+        if jobs_mod is None:
+            return
+        now = time.monotonic()
+        if now - live["last"] < 0.8 and done != total:
+            return
+        live["last"] = now
         jobs_mod.update(
             job_id,
+            percent=round(100.0 * done / max(1, total), 1),
+            files_done=done, files_total=total,
+            current=verdict.relpath[-120:],
+            dangerous=live["dangerous"], caution=live["caution"],
+            status="running",
+        )
+
+    report = guard.scan_download(target, None, policy=policy,
+                                 progress=progress)
+    print(report.summary())
+    if jobs_mod is not None:
+        jobs_mod.update(
+            job_id,
+            percent=100.0,
+            files_done=len(report.verdicts),
+            files_total=len(report.verdicts),
+            current="",
             dangerous=len(report.dangerous),
             caution=len(report.cautionary),
             scan_errors=len(report.errors),
@@ -528,6 +558,66 @@ def cmd_scan(args: argparse.Namespace) -> int:
                    f"scan: {len(report.dangerous)} dangerous, "
                    f"{len(report.cautionary)} caution file(s)")
     return 2 if report.dangerous else 0
+
+
+def cmd_quarantine(args: argparse.Namespace) -> int:
+    root = os.path.abspath(os.path.expanduser(args.path))
+    if not os.path.isdir(root):
+        print(f"{PROG}: not a directory: {root}", file=sys.stderr)
+        return 1
+    entries = guard.list_quarantine(root, recursive=args.recursive)
+
+    def resolve(token: str):
+        if token.isdigit():
+            index = int(token)
+            if 1 <= index <= len(entries):
+                return entries[index - 1]
+            return None
+        for entry in entries:
+            if token in (entry.name, entry.relpath):
+                return entry
+        return None
+
+    if args.restore or args.delete:
+        entry = resolve(args.restore or args.delete)
+        if entry is None:
+            print(f"{PROG}: no such quarantine entry", file=sys.stderr)
+            return 1
+        if args.restore:
+            ok, message = guard.restore_quarantine(entry.root, entry.name)
+            print(f"  {'restored' if ok else 'failed'}: {message}")
+        else:
+            ok, message = guard.delete_quarantine(entry.root, entry.name)
+            print(f"  {'deleted' if ok else 'failed'}: {message}")
+        return 0 if ok else 1
+
+    if args.restore_all or args.delete_all:
+        action = "restore" if args.restore_all else "delete"
+        failed = 0
+        for entry in entries:
+            fn = guard.restore_quarantine if args.restore_all else guard.delete_quarantine
+            ok, message = fn(entry.root, entry.name)
+            if not ok:
+                failed += 1
+                print(f"  failed {action} {entry.relpath}: {message}",
+                      file=sys.stderr)
+        print(f"  {action}d {len(entries) - failed} of {len(entries)}")
+        return 0 if not failed else 1
+
+    if args.json:
+        import dataclasses
+        print(json.dumps([dataclasses.asdict(e) for e in entries], indent=2))
+        return 0
+    if not entries:
+        print("  quarantine is empty")
+        return 0
+    print(f"  {'#':>2} {'risk':8} {'size':>9}  file")
+    for number, entry in enumerate(entries, start=1):
+        print(f"  {number:>2} {entry.risk_label:8} {entry.size:>9}  "
+              f"{entry.relpath}")
+        if entry.reasons:
+            print(f"     {entry.reasons[0]}")
+    return 0
 
 
 def cmd_audit(args: argparse.Namespace) -> int:
@@ -918,6 +1008,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--quarantine-caution", action="store_true")
     p_scan.add_argument("--clamav", default=None)
     p_scan.set_defaults(func=cmd_scan, job_ok_codes={0, 2})
+    p_q = sub.add_parser("quarantine",
+                         help="list, restore or delete quarantined files")
+    p_q.add_argument("path")
+    p_q.add_argument("--recursive", action="store_true",
+                     help="also find quarantine folders in subfolders")
+    p_q.add_argument("--restore", default="", metavar="NAME|#")
+    p_q.add_argument("--delete", default="", metavar="NAME|#")
+    p_q.add_argument("--restore-all", action="store_true")
+    p_q.add_argument("--delete-all", action="store_true")
+    p_q.add_argument("--json", action="store_true")
+    p_q.set_defaults(func=cmd_quarantine)
 
     p_audit = sub.add_parser("audit", help="show network/attack-surface report")
     p_audit.add_argument("--require-vpn", action="store_true")

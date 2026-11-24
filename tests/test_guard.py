@@ -6,7 +6,8 @@ import unittest
 import zipfile
 
 from torrentguard import guard
-from torrentguard.guard import Policy, scan_download, scan_file
+from torrentguard.guard import (Policy, delete_quarantine, list_quarantine,
+                                restore_quarantine, scan_download, scan_file)
 from torrentguard.signatures import Risk
 
 import os as _os
@@ -176,6 +177,55 @@ class TestScanDownload(unittest.TestCase):
             data = json.load(fh)
         self.assertEqual(len(data["verdicts"]), 4)
         self.assertIn("danger", report.summary())
+
+    def test_scan_progress_callback_covers_every_file(self):
+        calls = []
+        report = scan_download(
+            self.root, None, policy=Policy(),
+            progress=lambda done, total, verdict: calls.append(
+                (done, total, verdict.relpath)))
+        total = len(report.verdicts)
+        self.assertEqual([c[0] for c in calls], list(range(1, total + 1)))
+        self.assertEqual({c[1] for c in calls}, {total})
+
+    def test_quarantine_list_restore_and_delete(self):
+        scan_download(self.root, None, policy=Policy())
+        entries = list_quarantine(self.root)
+        evil = [e for e in entries if e.relpath == "evil.exe"]
+        self.assertTrue(evil)
+        name = evil[0].name
+        ok, message = restore_quarantine(self.root, name)
+        self.assertTrue(ok, message)
+        restored = os.path.join(self.root, "evil.exe")
+        self.assertTrue(os.path.isfile(restored))
+        mode = stat.S_IMODE(os.stat(restored).st_mode)
+        self.assertEqual(mode, 0o600)
+        self.assertFalse(os.path.exists(os.path.join(
+            guard.quarantine_dir(self.root), name + ".json")))
+
+        # scan again, then delete through the manager
+        scan_download(self.root, None, policy=Policy())
+        entries = [e for e in list_quarantine(self.root)
+                   if e.relpath == "evil.exe"]
+        self.assertTrue(entries)
+        ok, message = delete_quarantine(self.root, entries[0].name)
+        self.assertTrue(ok, message)
+        self.assertFalse(os.path.exists(os.path.join(
+            guard.quarantine_dir(self.root), entries[0].name)))
+
+    def test_quarantine_refuses_path_traversal(self):
+        scan_download(self.root, None, policy=Policy())
+        self.assertFalse(restore_quarantine(self.root, "../evil")[0])
+        self.assertFalse(delete_quarantine(self.root, "../evil")[0])
+
+    def test_quarantine_recursive_listing(self):
+        sub = os.path.join(self.root, "sub")
+        write(os.path.join(sub, "bad.dll"), b"MZ" + b"x" * 300)
+        scan_download(sub, None, policy=Policy())
+        direct = list_quarantine(self.root)
+        self.assertFalse([e for e in direct if e.relpath == "bad.dll"])
+        recursive = list_quarantine(self.root, recursive=True)
+        self.assertTrue([e for e in recursive if e.relpath == "bad.dll"])
 
     def test_symlink_removed_not_chmodded(self):
         target = write(os.path.join(tempfile.mkdtemp(), "secret"), b"x")

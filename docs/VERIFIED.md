@@ -683,7 +683,31 @@ Verified live: a scan job over a temp folder containing a `.dll` finished
 the red findings summary. Regression tests: the scan parser's accepted exit
 codes and `scan_job` path selection. Full suite: **214 tests pass**.
 
-## 20. Incident during verification
+## 20. Scan progress, cancel, and quarantine management
+
+**Progress/cancel.** `guard.scan_download()` already accepted a `progress`
+callback. `cmd_scan` now uses it to update the job record (throttled to ~0.8 s):
+`percent`, `files_done`, `files_total`, `current`, live `dangerous`/`caution`.
+The GUI renders the scan progress bar, `N/M files` in the downloaded card, the
+current file and counts; the table shows the scan percentage and file count.
+Stop sends SIGTERM to the scan job as before, so cancel is the normal Stop
+button. Final record has `percent 100` and the report path.
+
+**Quarantine manager.** `guard.list_quarantine()`,
+`restore_quarantine()`, `delete_quarantine()` walk
+`.torrentguard-quarantine` folders (recursively when asked), read the sidecar
+verdicts, and refuse path traversal. Restore puts the file back at its recorded
+`relpath` under the download root with mode 0600 (never execute), refusing to
+overwrite an existing file; delete removes data + sidecar. Exposed as
+`torrentguard quarantine <dir> [--recursive] [--restore NAME|#]
+[--delete NAME|#] [--restore-all|--delete-all] [--json]` and as
+*More ▾ → Quarantine…* (list, reason, restore/delete, refresh).
+
+Tests: progress callback visits every file, list/restore/delete round-trip,
+path-traversal refusal, recursive discovery, plus a CLI scan→list→restore
+round-trip. Full suite: **219 tests pass**.
+
+## 21. Incident during verification
 
 While cleaning up the headless test compositor, a pattern-match killed the
 desktop session's own `kwin_wayland`/`Xwayland` instead of only the test ones.

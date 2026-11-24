@@ -131,6 +131,12 @@ The main window shows **downloads**, not file lists:
 * **Themes.** Settings → Appearance offers Midnight, Graphite, Nord and
   Daylight; the choice applies instantly and is remembered in
   `~/.config/torrentguard/settings.json` ([light theme](docs/screenshots/main-jobs-light.png)).
+* **Scans show progress and are reversible.** A scan streams
+  `files done / total`, the current file and live dangerous/caution counts into
+  the job; Stop cancels it. *More ▾ → Quarantine…* lists every quarantined file
+  with the reason, and can restore (without execute permission) or delete it.
+  CLI: `torrentguard quarantine <dir> [--recursive] [--restore NAME|#]
+  [--delete NAME|#] [--restore-all|--delete-all]`.
 * **Scans report findings, they don't "fail".** *Scan folder*, or **More ▾ →
   Scan selected** for one finished download, runs in the background. The job
   records how many dangerous/caution files were found and where the JSON report

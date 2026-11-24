@@ -203,6 +203,7 @@ class TorrentGuardGUI:
         for label, command in (("Open folder", self._open_folder),
                                ("Scan selected", self._scan_selected),
                                ("Open scan report", self._open_report_selected),
+                               ("Quarantine…", self._open_quarantine),
                                ("Peers…", self._peers_selected),
                                ("Remove record", self._remove_selected),
                                ("Clear finished", self._clear_finished)):
@@ -480,15 +481,20 @@ class TorrentGuardGUI:
                     values=(glyphs.get(job.get("kind"), job.get("kind", "?")),
                             job.get("label", "?"), shown,
                             f"{100.0 if status == 'done' else job.get('percent', 0):.1f}%"
-                            if job.get("kind") == "download" else "-",
+                            if job.get("kind") in ("download", "scan") else "-",
                             f"{human(job.get('rate', 0))}/s"
-                            if status == "running" else "-",
+                            if status == "running"
+                            and job.get("kind") == "download" else "-",
                             (job.get("peers", "-")
                              if status == "running" else "-"),
-                            human(max(job.get("downloaded", 0),
-                                      job.get("size", 0) or 0)
-                                  if status == "done"
-                                  else job.get("downloaded", 0)),
+                            (f"{job.get('files_done') or 0}/"
+                             f"{job.get('files_total')} files"
+                             if job.get("kind") == "scan"
+                             and job.get("files_total") else
+                             human(max(job.get("downloaded", 0),
+                                       job.get("size", 0) or 0)
+                                   if status == "done"
+                                   else job.get("downloaded", 0))),
                             _age(job.get("started", 0))))
             if selected and selected in self._jobs:
                 self.tree.selection_set(selected)
@@ -539,7 +545,15 @@ class TorrentGuardGUI:
         if kind == "scan":
             dangerous = int(job.get("dangerous", 0) or 0)
             caution = int(job.get("caution", 0) or 0)
-            if status == "done":
+            done, total = job.get("files_done"), job.get("files_total")
+            if status == "running":
+                text = "scanning"
+                if total:
+                    text += f" — {done or 0}/{total} files"
+                if job.get("current"):
+                    text += f" · {job['current'].split('/')[-1][:60]}"
+                text += f" · {dangerous} dangerous, {caution} caution so far"
+            elif status == "done":
                 text = f"scan finished — {dangerous} dangerous · {caution} caution"
                 if job.get("scan_errors"):
                     text += f" · {job['scan_errors']} read error(s)"
@@ -551,10 +565,12 @@ class TorrentGuardGUI:
                 text = {"paused": "scan paused",
                         "stopped": "scan stopped — Restart or run Scan selected"
                         }.get(status, f"scan {status}")
-            for _frame, value in (self.card_speed, self.card_peers,
-                                  self.card_downloaded, self.card_eta):
-                value.configure(text="—")
-            percent = 0.0
+            self.card_speed[1].configure(text="—")
+            self.card_peers[1].configure(text="—")
+            self.card_downloaded[1].configure(
+                text=(f"{done or 0}/{total} files" if total else "—"))
+            self.card_eta[1].configure(text="—")
+            percent = float(job.get("percent", 0) or 0) if status != "done" else 100.0
         elif kind not in ("download", "seed"):
             text = ({"paused": "paused — press Resume (or double-click) "
                                "to continue",
@@ -616,6 +632,9 @@ class TorrentGuardGUI:
                            and status == "running") else MUTED)
         self.job_status.configure(text=text, fg=colour)
         if status in ("error", "failed"):
+            bar_style = "Bad.Horizontal.TProgressbar"
+        elif (kind == "scan" and status == "done"
+              and int(job.get("dangerous", 0) or 0)):
             bar_style = "Bad.Horizontal.TProgressbar"
         elif status in ("paused", "stopped"):
             bar_style = "Wait.Horizontal.TProgressbar"
@@ -814,6 +833,9 @@ class TorrentGuardGUI:
 
     def _open_report_selected(self) -> None:
         self.state.open_report(self._selected_job())
+
+    def _open_quarantine(self) -> None:
+        QuarantineDialog(self.root, self.state)
 
     def _open_settings(self) -> None:
         SettingsWindow(self.root, self.state, self)
@@ -1044,6 +1066,123 @@ class PeersDialog(tk.Toplevel):
                 "yes" if peer.get("choked") else "no",
                 peer.get("pending", 0)))
         tree.pack(fill="both", expand=True)
+
+
+class QuarantineDialog(tk.Toplevel):
+    """Review quarantined files and restore or delete them."""
+
+    def __init__(self, parent: tk.Misc, state: AppState) -> None:
+        super().__init__(parent)
+        self.state = state
+        self.root_dir = state.settings.download_dir
+        self.entries = []
+        self.title("Quarantine")
+        self.configure(bg=BG)
+        self.geometry(_dialog_geometry(parent, 880, 540))
+        self.minsize(640, 360)
+        self.transient(parent)
+
+        head = ttk.Frame(self, style="Panel.TFrame", padding=12)
+        head.pack(fill="x")
+        ttk.Label(head, text="Quarantined files", style="JobTitle.TLabel").pack(
+            anchor="w")
+        ttk.Label(head, text="Restored files come back without execute "
+                            "permission.",
+                  style="PanelMuted.TLabel").pack(anchor="w", pady=(2, 0))
+
+        wrap = ttk.Frame(self, style="Panel.TFrame", padding=(12, 8))
+        wrap.pack(fill="both", expand=True)
+        columns = ("risk", "file", "reason", "size")
+        self.tree = ttk.Treeview(wrap, columns=columns, show="headings")
+        for col, label, width in (("risk", "Risk", 76),
+                                  ("file", "Original file", 480),
+                                  ("reason", "Why", 230),
+                                  ("size", "Size", 84)):
+            self.tree.heading(col, text=label)
+            self.tree.column(col, width=width, anchor="w")
+        scroll = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        self.tree.tag_configure("danger", foreground=BAD)
+        self.tree.tag_configure("caution", foreground=WARN)
+        self.tree.tag_configure("gone", foreground=MUTED)
+        self.tree.bind("<<TreeviewSelect>>", lambda _e: self._describe())
+
+        foot = ttk.Frame(self, style="Panel.TFrame", padding=12)
+        foot.pack(fill="x")
+        self.status = ttk.Label(foot, text="", style="PanelMuted.TLabel")
+        self.status.pack(side="left")
+        ttk.Button(foot, text="Close", command=self.destroy).pack(side="right")
+        ttk.Button(foot, text="Refresh",
+                   command=self._refresh).pack(side="right", padx=6)
+        ttk.Button(foot, text="Delete", command=self._delete).pack(
+            side="right", padx=6)
+        ttk.Button(foot, text="Restore", style="Accent.TButton",
+                   command=self._restore).pack(side="right", padx=6)
+        self._refresh()
+
+    def _refresh(self) -> None:
+        try:
+            self.entries = guard.list_quarantine(self.root_dir, recursive=True)
+        except Exception as exc:                     # noqa: BLE001
+            self.entries = []
+            self.status.configure(text=f"cannot read quarantine: {exc}")
+        self.tree.delete(*self.tree.get_children())
+        for index, entry in enumerate(self.entries):
+            tag = ("danger" if entry.risk >= 2 else
+                   "caution" if entry.risk == 1 else "gone")
+            self.tree.insert("", "end", iid=str(index), tags=(tag,),
+                             values=(entry.risk_label, entry.relpath,
+                                     "; ".join(entry.reasons)[:120],
+                                     human(entry.size) if entry.has_file else "—"))
+        self.status.configure(
+            text=f"{len(self.entries)} file(s) in "
+                 f"{os.path.basename(self.root_dir)}")
+
+    def _describe(self) -> None:
+        entry = self._selected()
+        if entry is not None:
+            reasons = "; ".join(entry.reasons)[:160]
+            self.status.configure(text=f"{entry.relpath} — {reasons}")
+
+    def _selected(self):
+        selection = self.tree.selection()
+        if not selection:
+            return None
+        index = int(selection[0])
+        return self.entries[index] if 0 <= index < len(self.entries) else None
+
+    def _restore(self) -> None:
+        entry = self._selected()
+        if entry is None:
+            return
+        if not messagebox.askyesno(
+                "Restore file",
+                f"Restore {entry.relpath}?\n\nIt will have no execute "
+                f"permission. Only do this if you trust it."):
+            return
+        ok, message = guard.restore_quarantine(entry.root, entry.name)
+        if ok:
+            self.state.log(f"restored from quarantine: {message}")
+        else:
+            messagebox.showerror("Quarantine", message)
+        self._refresh()
+
+    def _delete(self) -> None:
+        entry = self._selected()
+        if entry is None:
+            return
+        if not messagebox.askyesno(
+                "Delete permanently",
+                f"Delete {entry.relpath} from quarantine permanently?"):
+            return
+        ok, message = guard.delete_quarantine(entry.root, entry.name)
+        if ok:
+            self.state.log(f"deleted from quarantine: {entry.relpath}")
+        else:
+            messagebox.showerror("Quarantine", message)
+        self._refresh()
 
 
 class SettingsWindow(tk.Toplevel):
