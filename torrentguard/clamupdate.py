@@ -199,7 +199,8 @@ def _tail(text: str, limit: int = 300) -> str:
 
 
 def update_once(*, clamscan: str | None = None,
-                freshclam: str | None = None, log=None) -> bool:
+                freshclam: str | None = None, log=None,
+                timeout: float = UPDATE_TIMEOUT) -> bool:
     """Run freshclam once.  Never raises; records success/failure."""
     try:
         freshclam = freshclam or find_freshclam(clamscan)
@@ -219,12 +220,13 @@ def update_once(*, clamscan: str | None = None,
         try:
             result = subprocess.run(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, timeout=UPDATE_TIMEOUT, env=_environment(freshclam),
+                text=True, timeout=timeout, env=_environment(freshclam),
                 check=False)
         except subprocess.TimeoutExpired:
-            _record_failure("freshclam timed out")
+            _record_failure(f"freshclam timed out after {timeout:g}s")
             if log:
-                log("ClamAV definitions: update failed — timed out")
+                log(f"ClamAV definitions: update timed out after {timeout:g}s; "
+                    "using existing definitions")
             return False
         except Exception as exc:                       # noqa: BLE001
             _record_failure(f"freshclam error: {exc}")
@@ -303,7 +305,7 @@ def load_status(*, force: bool = False) -> dict:
     return result
 
 
-def refresh_if_stale(log=None) -> bool:
+def refresh_if_stale(log=None, timeout: float = UPDATE_TIMEOUT) -> bool:
     """CLI entry point: update before scanning when definitions are stale."""
     try:
         status = load_status()
@@ -311,7 +313,7 @@ def refresh_if_stale(log=None) -> bool:
             return False
         if log:
             log("ClamAV definitions are stale; updating before scan")
-        return update_once(log=log)
+        return update_once(log=log, timeout=timeout)
     except Exception as exc:                       # noqa: BLE001
         if log:
             try:

@@ -38,7 +38,8 @@ def _refresh_clamav_if_stale(policy: guard.Policy) -> None:
         return
     from . import clamupdate
     clamupdate.refresh_if_stale(
-        log=lambda message: print(f"{PROG}: {message}", file=sys.stderr))
+        log=lambda message: print(f"{PROG}: {message}", file=sys.stderr),
+        timeout=90)
 
 
 # --------------------------------------------------------------------------

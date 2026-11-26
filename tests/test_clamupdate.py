@@ -2,6 +2,7 @@ import json
 import os
 import pathlib
 import stat
+import subprocess
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -74,6 +75,22 @@ sys.exit(1 if os.environ.get("TG_FAKE_FAIL") else 0)
         self.assertTrue(clamupdate.update_once(freshclam=fake))
         verdict = scan_file(path, "data.rpf", Policy(), clamav_note="clean")
         self.assertEqual(verdict.risk, int(Risk.SAFE))
+
+    def test_cli_timeout_is_passed_and_timeout_falls_back(self):
+        with mock.patch.object(clamupdate, "load_status",
+                              return_value={"ready": False, "stale": True}), \
+             mock.patch.object(clamupdate, "update_once",
+                              return_value=False) as update:
+            clamupdate.refresh_if_stale(timeout=90)
+            update.assert_called_once_with(log=None, timeout=90)
+        fake = self.fake_freshclam()
+        with mock.patch.object(clamupdate.subprocess, "run",
+                               side_effect=subprocess.TimeoutExpired(
+                                   "freshclam", 90)):
+            self.assertFalse(clamupdate.update_once(
+                freshclam=fake, timeout=90))
+        self.assertIn("timed out after 90s",
+                      clamupdate.load_status(force=True)["error"])
 
     def test_refresh_if_stale_only_runs_when_needed(self):
         with mock.patch.object(clamupdate, "load_status",

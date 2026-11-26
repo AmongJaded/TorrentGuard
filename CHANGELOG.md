@@ -11,4 +11,5 @@
   never interrupt the app.
 - CLI `download` and `scan` now run `freshclam` synchronously before scanning
   when definitions are stale (or have never updated), so command-line scans use
-  the same freshness policy as the GUI.
+  the same freshness policy as the GUI, with a 90-second update cap; on timeout
+  the scan continues with the existing definitions.
