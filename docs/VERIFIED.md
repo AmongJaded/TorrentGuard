@@ -887,8 +887,8 @@ for every palette; GUI self-test grew to 87 widgets and the settings dialog to
 
 **Colour-only themes.** The three former anime themes are now Rose, Indigo
 and Sage, with the same colour relationships but no character art or image
-assets. Ember, Plum, Ocean, Sand and Porcelain were added, for thirteen
-palettes total. Appearance shows palette-only swatches and a dropdown; no
+assets. Ember, Plum, Ocean, Sand and Porcelain were added, then vivid Neon,
+Cyber, Ultraviolet, Acid, Solar, Candy and Cobalt, for twenty palettes total. Appearance shows palette-only swatches and a dropdown; no
 backdrop or skin code remains in the GUI.
 
 **Packages.** `tools/make_release.sh` produced:

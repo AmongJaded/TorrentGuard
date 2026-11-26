@@ -94,6 +94,55 @@ PALETTES: dict[str, dict[str, str]] = {
         "accent": "#2f6fba", "accent_fg": "#ffffff",
         "border": "#ccd8e3", "selection": "#dce8f4", "field": "#f9fbfd",
     },
+    "neon": {
+        "bg": "#09071a", "panel": "#15102e", "panel_alt": "#211642",
+        "header": "#070512", "fg": "#ffffff", "muted": "#c3b8ea",
+        "ok": "#42ffb0", "warn": "#ffd166", "bad": "#ff5d73",
+        "accent": "#ff3df2", "accent_fg": "#180015",
+        "border": "#3b2c6b", "selection": "#3a1a4d", "field": "#0d0a20",
+    },
+    "cyber": {
+        "bg": "#031014", "panel": "#081f26", "panel_alt": "#0c2e36",
+        "header": "#020b0e", "fg": "#f1fffc", "muted": "#9dd4cf",
+        "ok": "#9bff6a", "warn": "#ffe45e", "bad": "#ff4d6d",
+        "accent": "#00f5d4", "accent_fg": "#001a17",
+        "border": "#155e63", "selection": "#0a3f45", "field": "#03161b",
+    },
+    "ultraviolet": {
+        "bg": "#0f0624", "panel": "#1a0d3a", "panel_alt": "#25104f",
+        "header": "#0a041a", "fg": "#f7f0ff", "muted": "#c0aee0",
+        "ok": "#00f5d4", "warn": "#ffbe0b", "bad": "#ff006e",
+        "accent": "#b026ff", "accent_fg": "#160020",
+        "border": "#3c1a6a", "selection": "#2a0f52", "field": "#100626",
+    },
+    "acid": {
+        "bg": "#0a0f04", "panel": "#111a08", "panel_alt": "#1a260c",
+        "header": "#070b02", "fg": "#f6ffe8", "muted": "#b3c98f",
+        "ok": "#7dffb2", "warn": "#ffd60a", "bad": "#ff4d6d",
+        "accent": "#c6ff00", "accent_fg": "#101700",
+        "border": "#2c3d12", "selection": "#20300b", "field": "#0b1204",
+    },
+    "solar": {
+        "bg": "#fff3d6", "panel": "#fffaf0", "panel_alt": "#ffedc2",
+        "header": "#ffedc2", "fg": "#241a07", "muted": "#7a633d",
+        "ok": "#15803d", "warn": "#b45309", "bad": "#be123c",
+        "accent": "#c2610a", "accent_fg": "#fffaf0",
+        "border": "#f0d49a", "selection": "#ffe6a8", "field": "#fffdf7",
+    },
+    "candy": {
+        "bg": "#fff7fb", "panel": "#ffffff", "panel_alt": "#ffe6f2",
+        "header": "#ffe6f2", "fg": "#2b1024", "muted": "#8a5c74",
+        "ok": "#00796b", "warn": "#c2410c", "bad": "#d90429",
+        "accent": "#c2186b", "accent_fg": "#ffffff",
+        "border": "#ffc2dd", "selection": "#ffd9ea", "field": "#fffafd",
+    },
+    "cobalt": {
+        "bg": "#eef6ff", "panel": "#ffffff", "panel_alt": "#dceeff",
+        "header": "#dceeff", "fg": "#0b2033", "muted": "#56708a",
+        "ok": "#047857", "warn": "#b45309", "bad": "#dc2626",
+        "accent": "#0b63f6", "accent_fg": "#ffffff",
+        "border": "#bdd7f0", "selection": "#d8e9ff", "field": "#fbfdff",
+    },
 }
 
 DEFAULT_THEME = "linen"
@@ -112,6 +161,13 @@ LABELS = {
     "ocean": "Ocean (dark)",
     "sand": "Sand (warm light)",
     "porcelain": "Porcelain (light)",
+    "neon": "Neon (vivid dark)",
+    "cyber": "Cyber (vivid dark)",
+    "ultraviolet": "Ultraviolet (vivid dark)",
+    "acid": "Acid (vivid dark)",
+    "solar": "Solar (vivid light)",
+    "candy": "Candy (vivid light)",
+    "cobalt": "Cobalt (vivid light)",
 }
 
 

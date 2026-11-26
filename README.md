@@ -149,8 +149,9 @@ The same layout at 1024×768 is in
   downloaded and ETA quieter beside it. Health is a dot+label strip and job
   state is a dot+label, not another button. Empty states hide table chrome.
 * **Themes.** Settings → Appearance shows clickable palette swatches for
-  **thirteen colour-only themes**: Linen (warm default), Midnight, Graphite,
-  Nord, Daylight, Rose, Indigo, Sage, Ember, Plum, Ocean, Sand and Porcelain.
+  **twenty colour-only themes**: Linen (warm default), Midnight, Graphite,
+  Nord, Daylight, Rose, Indigo, Sage, Ember, Plum, Ocean, Sand, Porcelain,
+  Neon, Cyber, Ultraviolet, Acid, Solar, Candy and Cobalt.
   The choice applies instantly and is remembered in
   `~/.config/torrentguard/settings.json`. No character art is bundled.
 

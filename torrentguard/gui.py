@@ -2286,7 +2286,7 @@ class SettingsWindow(tk.Toplevel):
                             lambda _e, l=label: self._pick_theme(l))
             ToolTip(card, f"Apply {label}")
 
-        ttk.Label(tab, text="Thirteen colour-only palettes: five light, eight "
+        ttk.Label(tab, text="Twenty colour-only palettes: nine light, eleven "
                             "dark. No character art is bundled. Themes apply "
                             "immediately.",
                   style="PanelMuted.TLabel", wraplength=640).grid(
