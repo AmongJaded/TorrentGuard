@@ -35,9 +35,14 @@ def notify(title: str, body: str = "", *, path: str = "",
             return True
         except (OSError, subprocess.SubprocessError):
             return False
+    icon = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "assets", "icon-64.png")
+    argv = [exe, "--app-name=TorrentGuard", "-t", "8000"]
+    if os.path.isfile(icon):
+        argv.append("--icon=" + icon)
+    argv += [str(title)[:120], str(body)[:400]]
     try:
-        subprocess.run([exe, "--app-name=TorrentGuard", "-t", "8000",
-                        str(title)[:120], str(body)[:400]],
+        subprocess.run(argv,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        timeout=5, check=False)
         return True

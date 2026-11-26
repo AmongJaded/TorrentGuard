@@ -12,4 +12,4 @@ Categories=Network;P2P;FileTransfer;Security;
 Keywords=torrent;download;bittorrent;magnet;security;
 MimeType=application/x-bittorrent;
 StartupNotify=true
-StartupWMClass=TorrentGuard
+StartupWMClass=Torrentguard

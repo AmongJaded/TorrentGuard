@@ -59,8 +59,12 @@ def send(title: str, body: str, path: str = "", label: str = "") -> bool:
     if target and not os.path.exists(target):
         target = ""
     label = label or ("Open folder" if os.path.isdir(target) else "Open")
-    argv = [exe, "--app-name=TorrentGuard", "-t", "12000",
-            f"--action=default={label}"]
+    argv = [exe, "--app-name=TorrentGuard", "-t", "12000"]
+    icon = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "assets", "icon-64.png")
+    if os.path.isfile(icon):
+        argv.append("--icon=" + icon)
+    argv.append(f"--action=default={label}")
     if target:
         argv += ["--wait"]
     argv += [str(title)[:120], str(body)[:400]]

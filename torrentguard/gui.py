@@ -58,6 +58,7 @@ def _use_theme(name: str) -> str:
 class TorrentGuardGUI:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
+        self._load_window_icons()
         self.state = AppState()
         self._theme = _use_theme(self.state.settings.theme)
         self._screen_w = max(640, root.winfo_screenwidth())
@@ -97,6 +98,33 @@ class TorrentGuardGUI:
         self.state.log("ready — add a .torrent or paste a magnet link")
         self.root.after(600, self._tick)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _load_window_icons(self) -> None:
+        """Give the WM/taskbar the shield, not Tk's generic X icon."""
+        assets = os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "assets")
+        self.icon_img = None
+        self.icon_32 = None
+        self.icon_256 = None
+        for attr, name in (("icon_img", "icon-64.png"),
+                           ("icon_32", "icon-32.png"),
+                           ("icon_256", "icon-256.png")):
+            path = os.path.join(assets, name)
+            if not os.path.isfile(path):
+                continue
+            try:
+                setattr(self, attr, tk.PhotoImage(file=path))
+            except tk.TclError:
+                setattr(self, attr, None)
+        # Tk's X11 iconphoto is reliable with a single image; passing
+        # several sizes produced an empty _NET_WM_ICON in testing.
+        icon = self.icon_img or self.icon_256 or self.icon_32
+        if icon is not None:
+            try:
+                self.root.iconphoto(True, icon)
+                self.root.wm_iconname("TorrentGuard")
+            except tk.TclError:
+                pass
 
     # -- styling ---------------------------------------------------------
     def _apply_styles(self) -> None:
@@ -417,17 +445,7 @@ class TorrentGuardGUI:
         self._refresh_jobs()
 
     def _build_header(self, outer: ttk.Frame) -> None:
-        assets = os.path.join(os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__))), "assets")
-        icon_path = os.path.join(assets, "icon-64.png")
         self.header_img = None
-        self.icon_img = None
-        if os.path.isfile(icon_path):
-            try:
-                self.icon_img = tk.PhotoImage(file=icon_path)
-            except tk.TclError:
-                self.icon_img = None
-
         head = tk.Frame(outer, bg=BANNER)
         head.pack(fill="x")
         inner = tk.Frame(head, bg=BANNER)
@@ -2322,7 +2340,7 @@ class SettingsWindow(tk.Toplevel):
 
 def run(argv: list[str] | None = None) -> int:
     argv = list(argv or [])
-    root = tk.Tk()
+    root = tk.Tk(className="Torrentguard")
     app = TorrentGuardGUI(root)
     if argv:
         app._begin(argv[0])
@@ -2331,7 +2349,7 @@ def run(argv: list[str] | None = None) -> int:
 
 
 def selftest() -> int:
-    root = tk.Tk()
+    root = tk.Tk(className="Torrentguard")
     app = TorrentGuardGUI(root)
     root.update_idletasks()
     root.update()
