@@ -60,6 +60,7 @@ class Settings:
     require_vpn: bool = False
     magnet_timeout: float = 40.0
     theme: str = "linen"
+    theme_chosen: bool = False
     window_geometry: str = ""
     magnet_peer_hints: list[tuple[str, int]] = field(default_factory=list)
 
@@ -153,7 +154,17 @@ def load_settings() -> Settings:
 
 class AppState:
     def __init__(self, settings: Settings | None = None) -> None:
+        loaded_from_config = settings is None
         self.settings = settings or load_settings()
+        if loaded_from_config and not self.settings.theme_chosen:
+            # Daylight was the old unselected default; migrate once to Linen.
+            if self.settings.theme == "daylight":
+                self.settings.theme = "linen"
+            self.settings.theme_chosen = True
+            try:
+                self.save_settings()
+            except Exception:
+                pass
         self.phase = Phase.IDLE
         self.meta: MetaInfo | None = None
         self.source = ""

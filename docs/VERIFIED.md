@@ -876,7 +876,10 @@ builds all dialogs, and `--selftest` reports 86 widgets.
 
 **Themes.** Added **Linen**, a warm paper surface with deep forest ink, muted
 brass warnings and no cold blue; it is the new default for fresh settings and
-is now active on this machine. Appearance no longer relies on a bare
+is now active on this machine. A one-time theme migration changes an unchosen
+old Daylight default to Linen, even if the previous running process writes its
+old settings on exit; choosing any theme sets `theme_chosen` and prevents
+further migration. Appearance no longer relies on a bare
 dropdown: five clickable swatches preview each palette (surface, secondary,
 accent) and apply immediately. Dark themes remain selectable. Theme tests pass
 for every palette; GUI self-test grew to 87 widgets and the settings dialog to

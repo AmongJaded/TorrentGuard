@@ -1348,6 +1348,7 @@ class TorrentGuardGUI:
         name = _use_theme(name)
         self._theme = name
         self.state.settings.theme = name
+        self.state.settings.theme_chosen = True
         self.state.save_settings()
         for child in list(self.root.winfo_children()):
             child.destroy()
