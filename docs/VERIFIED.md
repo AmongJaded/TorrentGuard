@@ -866,10 +866,13 @@ brand header (rounded icon, wordmark, save destination, version), the UI font
 is Cantarell, buttons are flat with a single teal primary, the health strip is
 dots plus muted text, table headers/rows were rebalanced, telemetry cards lost
 their boxes, save-path and status-badge updates were wired live, and the
-native white form controls/scrollbars were restyled for dark mode. The empty
-state now hides the table header/scrollbar entirely. These changes are
-presentation-only: 275 tests still pass, GUI smoke builds all dialogs, and
-`--selftest` reports 86 widgets.
+native white form controls/scrollbars were restyled for dark mode. Live speed
+is now the focal 22 pt teal figure, the active-download bar uses the same teal
+signal, the job state is a dot+text rather than a button-like chip, the native
+Treeview field border was removed while keeping headings, and the empty graph
+strip is a deliberate "Live speed / waiting for samples" telemetry area. The
+empty state hides the table header/scrollbar entirely. These changes are presentation-only: 275 tests still pass, GUI smoke
+builds all dialogs, and `--selftest` reports 86 widgets.
 
 **Packages.** `tools/make_release.sh` produced:
 `TorrentGuard-1.0.0-steamos.run` (166 MB, vendored ClamAV included),

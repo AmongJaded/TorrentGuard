@@ -159,9 +159,14 @@ class TorrentGuardGUI:
                         foreground=_mix(MUTED, FG, 0.35),
                         font=(UI_FONT, 10, "bold"), borderwidth=0,
                         padding=(8, 7))
+        style.layout("Treeview", [
+            ("Treeview.field", {"sticky": "nswe", "border": "0", "children": [
+                ("Treeview.padding", {"sticky": "nswe", "children": [
+                    ("Treeview.treearea", {"sticky": "nswe"})]})]})])
         style.map("Treeview", background=[("selected", SELECTION)],
                   foreground=[("selected", FG)])
-        for name, colour in (("Gov", OK), ("Bad", BAD), ("Wait", WARN)):
+        for name, colour in (("Gov", OK), ("Accent", ACCENT),
+                             ("Bad", BAD), ("Wait", WARN)):
             style.configure(f"{name}.Horizontal.TProgressbar", background=colour,
                             troughcolor=FIELD, bordercolor=PANEL,
                             lightcolor=colour, darkcolor=colour, borderwidth=0,
@@ -367,8 +372,8 @@ class TorrentGuardGUI:
         self.job_title = ttk.Label(title_row, text="No download selected",
                                    style="JobTitle.TLabel")
         self.job_title.pack(side="left")
-        self.job_badge = tk.Label(title_row, text="", bg=PANEL_ALT, fg=MUTED,
-                                  padx=7, pady=2,
+        self.job_badge = tk.Label(title_row, text="", bg=PANEL, fg=MUTED,
+                                  padx=0, pady=0,
                                   font=(UI_FONT, 9, "bold"))
         self.job_status = tk.Label(details, text="", bg=PANEL, fg=MUTED,
                                    font=(UI_FONT, 10), anchor="w")
@@ -379,7 +384,7 @@ class TorrentGuardGUI:
 
         cards = ttk.Frame(details, style="Panel.TFrame")
         cards.pack(fill="x", pady=(12, 0))
-        self.card_speed = self._card(cards, "Speed")
+        self.card_speed = self._card(cards, "Speed", emphasis=True)
         self.card_peers = self._card(cards, "Peers")
         self.card_downloaded = self._card(cards, "Downloaded")
         self.card_eta = self._card(cards, "ETA")
@@ -467,10 +472,12 @@ class TorrentGuardGUI:
         except (AttributeError, tk.TclError):
             pass
 
-    def _card(self, parent: ttk.Frame, caption: str):
+    def _card(self, parent: ttk.Frame, caption: str, *,
+              emphasis: bool = False):
         frame = tk.Frame(parent, bg=PANEL, pady=2)
         value = tk.Label(frame, text="—", bg=PANEL, fg=FG,
-                         font=(UI_FONT, 16, "bold"), anchor="w")
+                         font=(UI_FONT, 22 if emphasis else 15, "bold"),
+                         anchor="w")
         value.pack(anchor="w")
         tk.Label(frame, text=caption, bg=PANEL, fg=MUTED,
                  font=(UI_FONT, 9), anchor="w").pack(anchor="w", pady=(1, 0))
@@ -732,7 +739,7 @@ class TorrentGuardGUI:
                         "queued": ACCENT, "error": BAD, "failed": BAD,
                         "sharing": WARN, "stopped": MUTED}.get(
                             badge, MUTED)
-        self.job_badge.configure(text=badge, fg=badge_colour)
+        self.job_badge.configure(text=f"● {badge}", fg=badge_colour)
         if not self.job_badge.winfo_ismapped():
             self.job_badge.pack(side="left", padx=(10, 0))
         if kind == "watch":
@@ -859,7 +866,8 @@ class TorrentGuardGUI:
             eta = ("--:--" if not (total and rate)
                    else human_time(max(0, total - downloaded) / rate))
             self.card_speed[1].configure(
-                text=f"{human(rate)}/s" if live else "—")
+                text=f"{human(rate)}/s" if live else "—",
+                fg=ACCENT if live and rate else FG)
             self.card_peers[1].configure(
                 text=f"{peers}" if live else ("0" if status == "done" else "—"))
             self.card_downloaded[1].configure(
@@ -908,6 +916,8 @@ class TorrentGuardGUI:
             bar_style = "Wait.Horizontal.TProgressbar"
         elif status == "running" and peers == 0 and kind == "download":
             bar_style = "Wait.Horizontal.TProgressbar"
+        elif status == "running" and kind == "download":
+            bar_style = "Accent.Horizontal.TProgressbar"
         else:
             bar_style = "Gov.Horizontal.TProgressbar"
         self.progress.configure(value=percent, style=bar_style)
@@ -921,9 +931,13 @@ class TorrentGuardGUI:
             y = height * step / 4
             self.spark.create_line(0, y, width, y, fill=_mix(FIELD, BORDER, 0.7))
         if not history:
-            self.spark.create_text(10, height // 2, anchor="w",
-                                   text="speed graph appears while downloading",
-                                   fill=MUTED, font=(UI_FONT, 9))
+            self.spark.create_text(10, 9, anchor="w", text="Live speed",
+                                   fill=MUTED, font=(UI_FONT, 9, "bold"))
+            self.spark.create_text(width - 8, 9, anchor="e",
+                                   text="waiting for samples", fill=MUTED,
+                                   font=(UI_FONT, 9))
+            self.spark.create_line(10, height - 8, width - 8, height - 8,
+                                   fill=_mix(PANEL, BORDER, 0.7))
             return
         peak = max(max(history), 1)
         step = width / max(1, len(history) - 1)
