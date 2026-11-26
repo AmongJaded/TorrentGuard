@@ -14,7 +14,7 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from . import __version__, guard, netshield
+from . import __version__, clamupdate, guard, netshield
 from .appstate import (AppState, Phase, Settings, context_action,
                        download_totals, human, human_time)
 from .theme import LABELS as THEME_LABELS, PALETTES
@@ -87,6 +87,7 @@ class TorrentGuardGUI:
         root.minsize(min(900, self._screen_w - 48), 520)
         self.state.on_change = self._schedule
         self._dirty = True
+        self._clam_updater = None
         self._job_sig: tuple | None = None
         self._log_len = 0
         self._jobs: dict[str, dict] = {}
@@ -599,6 +600,41 @@ class TorrentGuardGUI:
             vpn_state = 0 if ok else 2
             vpn_label = (f"VPN {settings.vpn_iface}" if ok
                          else f"VPN {settings.vpn_iface} down")
+        try:
+            defs = clamupdate.load_status()
+        except Exception:                       # noqa: BLE001
+            defs = {"date_text": "", "not_updated": True, "stale": False,
+                    "age_days": None, "error": "status unavailable"}
+        if defs.get("not_updated"):
+            defs_text = ("defs " + defs["date_text"] + " !"
+                         if defs.get("date_text") else "defs not updated")
+            defs_state = 2
+        elif defs.get("stale"):
+            days = int(defs.get("age_days") or 0)
+            defs_text = f"defs {defs['date_text']} · {days}d"
+            defs_state = 1
+        else:
+            defs_text = f"defs {defs.get('date_text') or 'ready'}"
+            defs_state = 0
+        if defs.get("not_updated"):
+            if defs.get("date_text"):
+                defs_tip = (
+                    "ClamAV definitions dated " + defs["date_text"] +
+                    " have not been updated by TorrentGuard. Clean scans "
+                    "are treated as caution, not safe. "
+                    + (defs.get("error") or "Update has not succeeded yet."))
+            else:
+                defs_tip = ("ClamAV definitions have not been updated; clean "
+                            "scans are treated as caution. "
+                            + (defs.get("error") or
+                               "Update has not succeeded yet."))
+        elif defs.get("stale"):
+            defs_tip = (f"ClamAV definitions are {defs.get('age_days', 0):.1f} "
+                        f"days old (dated {defs.get('date_text')}); update "
+                        "failed or has not run recently.")
+        else:
+            defs_tip = (f"ClamAV definitions dated {defs.get('date_text')} "
+                        "are current; updated automatically.")
         badges = [
             ("no upload" if not shares else f"sharing {len(shares)}",
              2 if shares else 0),
@@ -606,6 +642,7 @@ class TorrentGuardGUI:
              2 if (not no_port or listening) else 0),
             ("hash-verified", 0),
             ("ClamAV on" if clam else "no antivirus", 0 if clam else 2),
+            (defs_text, defs_state),
             ("sandboxed" if bwrap else "unsandboxed", 0 if bwrap else 2),
             (vpn_label, vpn_state),
         ]
@@ -614,6 +651,7 @@ class TorrentGuardGUI:
             "Nothing listens on a port; the downloader is outbound-only.",
             "Every piece was SHA-1 checked against the torrent before writing.",
             "ClamAV content scanning is active; keygen/PUA signatures are advisories.",
+            defs_tip,
             "bubblewrap sandbox is available for sharing.",
             "Optional VPN binding; a configured VPN that is down fails closed.",
         )
@@ -639,6 +677,8 @@ class TorrentGuardGUI:
             colour = (OK, WARN, BAD)[state]
             dot.configure(fg=colour)
             word.configure(text=text, fg=colour if state else MUTED)
+        if len(self._badge_tooltips) > 4:
+            self._badge_tooltips[4].text = defs_tip
 
     def _refresh_jobs(self) -> None:
         try:
@@ -1366,6 +1406,11 @@ class TorrentGuardGUI:
         self._build()
         self.state.log(f"theme: {THEME_LABELS.get(name, name)}")
 
+    def start_background_updates(self) -> None:
+        if self._clam_updater is None:
+            self._clam_updater = clamupdate.Updater(self.state.log)
+            self._clam_updater.start()
+
     def _on_close(self) -> None:
         try:
             if self.root.state() == "normal":
@@ -1373,6 +1418,8 @@ class TorrentGuardGUI:
         except tk.TclError:
             pass
         self.state.save_settings()
+        if self._clam_updater is not None:
+            self._clam_updater.stop()
         running = sum(1 for job in self._jobs.values()
                       if job.get("status") == "running")
         if running:
@@ -2402,6 +2449,7 @@ def run(argv: list[str] | None = None) -> int:
     argv = list(argv or [])
     root = tk.Tk(className="Torrentguard")
     app = TorrentGuardGUI(root)
+    app.start_background_updates()
     if argv:
         app._begin(argv[0])
     root.mainloop()

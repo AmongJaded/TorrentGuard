@@ -120,6 +120,10 @@ class TestScanFile(unittest.TestCase):
 
 class TestClamAV(unittest.TestCase):
     def setUp(self):
+        self._defs = mock.patch.object(
+            guard, "_definitions_allow_safe", return_value=True)
+        self._defs.start()
+        self.addCleanup(self._defs.stop)
         self.tmp = tempfile.mkdtemp(prefix="tg-clam-")
         self.fake = os.path.join(self.tmp, "fakeclamscan")
         write(self.fake, b"#!/bin/sh\necho \"$3: Win.Test.EICAR_HDB FOUND\"\nexit 1\n", 0o755)

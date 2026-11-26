@@ -468,6 +468,12 @@ system-wide and no root is used. (On this machine `/` is read-only and there is
 no `apt`, which is exactly why the app vendors the engine instead of demanding
 a system package.)
 
+The GUI updates definitions with `freshclam` on launch and every six hours in
+the background; the health strip shows the definition date. Definitions older
+than three days are amber, and a failed/missing update is red. Until one update
+has succeeded, a clean ClamAV result is recorded as **caution**, never safe.
+Update failures go to the app log and never interrupt downloads or scanning.
+
 Every regular file is content-scanned. Small files are batched, while files
 larger than 2 GiB — the hard per-file limit of ClamAV 1.5.4 — are read in
 1.5 GiB chunks with 64 MiB overlap and scanned by four workers (one quarter of

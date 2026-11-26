@@ -280,9 +280,23 @@ def _clamav_command(clamscan: str, max_file_mb: int = 512) -> list[str]:
             cmd.append("--cvdcertsdir=" + certs)
         env_db = os.path.join(vendored, "db")
     db = os.environ.get("TORRENTGUARD_CLAMDB") or env_db
+    if not db:
+        try:
+            from . import clamupdate
+            db = clamupdate.usable_db_dir()
+        except Exception:                       # noqa: BLE001
+            db = None
     if db and os.path.isdir(db):
         cmd += ["--database", db]
     return cmd
+
+def _definitions_allow_safe() -> bool:
+    """Only a successfully updated database may turn a clean scan into SAFE."""
+    try:
+        from . import clamupdate
+        return clamupdate.definitions_ready()
+    except Exception:                           # noqa: BLE001
+        return False
 
 
 def _clamav_env(clamscan: str) -> dict:
@@ -675,7 +689,12 @@ def scan_file(path: str, relpath: str, policy: Policy, *,
             findings.append(
                 f"ClamAV advisory: {signature} — keygen/PUA/tool signature, "
                 f"not confirmed malware; kept")
-            risk = Risk.SAFE
+            if _definitions_allow_safe():
+                risk = Risk.SAFE
+            else:
+                risk = Risk.CAUTION
+                findings.append("ClamAV definitions have not been updated; "
+                                "advisory result is not treated as safe")
         else:
             risk = Risk.DANGER
             escalate = True
@@ -698,7 +717,12 @@ def scan_file(path: str, relpath: str, policy: Policy, *,
             else:
                 findings.append("unrecognised extension — ClamAV found no "
                                 "malware in the content")
-        risk = Risk.SAFE
+        if _definitions_allow_safe():
+            risk = Risk.SAFE
+        else:
+            risk = Risk.CAUTION
+            findings.append("ClamAV definitions have not been updated; "
+                            "clean result is not treated as safe")
 
     verdict = Verdict(
         relpath=relpath, size=size, risk=int(risk),
