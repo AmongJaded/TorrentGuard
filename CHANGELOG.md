@@ -9,3 +9,6 @@
 - Clean and advisory ClamAV results are treated as **caution**, not safe, until
   at least one definition update has succeeded. Update failures are logged and
   never interrupt the app.
+- CLI `download` and `scan` now run `freshclam` synchronously before scanning
+  when definitions are stale (or have never updated), so command-line scans use
+  the same freshness policy as the GUI.

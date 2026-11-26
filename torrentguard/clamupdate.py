@@ -303,6 +303,24 @@ def load_status(*, force: bool = False) -> dict:
     return result
 
 
+def refresh_if_stale(log=None) -> bool:
+    """CLI entry point: update before scanning when definitions are stale."""
+    try:
+        status = load_status()
+        if status["ready"] and not status["stale"]:
+            return False
+        if log:
+            log("ClamAV definitions are stale; updating before scan")
+        return update_once(log=log)
+    except Exception as exc:                       # noqa: BLE001
+        if log:
+            try:
+                log(f"ClamAV definitions: update failed — {exc}")
+            except Exception:
+                pass
+        return False
+
+
 def definitions_ready() -> bool:
     try:
         return bool(load_status()["ready"])

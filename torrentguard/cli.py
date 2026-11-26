@@ -33,6 +33,14 @@ DEFAULT_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "TorrentGuard")
 PROG = "torrentguard"
 
 
+def _refresh_clamav_if_stale(policy: guard.Policy) -> None:
+    if policy.effective_clamav() is None:
+        return
+    from . import clamupdate
+    clamupdate.refresh_if_stale(
+        log=lambda message: print(f"{PROG}: {message}", file=sys.stderr))
+
+
 # --------------------------------------------------------------------------
 # helpers
 # --------------------------------------------------------------------------
@@ -432,6 +440,8 @@ def _cmd_download(args: argparse.Namespace) -> int:
                           clamav_max_file_mb=args.max_file_mb,
                           scan_workers=args.workers,
                           scan_adaptive=not args.no_adaptive)
+    if not args.no_scan:
+        _refresh_clamav_if_stale(policy)
     scanner = None
     if not args.no_scan:
         from .livescan import LiveScanner
@@ -575,6 +585,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
                           clamav_max_file_mb=args.max_file_mb,
                           scan_workers=args.workers,
                           scan_adaptive=not args.no_adaptive)
+    _refresh_clamav_if_stale(policy)
     job_id = os.environ.get("TG_JOB_ID", "")
     jobs_mod = None
     if job_id:

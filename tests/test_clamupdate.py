@@ -75,6 +75,25 @@ sys.exit(1 if os.environ.get("TG_FAKE_FAIL") else 0)
         verdict = scan_file(path, "data.rpf", Policy(), clamav_note="clean")
         self.assertEqual(verdict.risk, int(Risk.SAFE))
 
+    def test_refresh_if_stale_only_runs_when_needed(self):
+        with mock.patch.object(clamupdate, "load_status",
+                              return_value={"ready": True, "stale": False}), \
+             mock.patch.object(clamupdate, "update_once") as update:
+            self.assertFalse(clamupdate.refresh_if_stale())
+            update.assert_not_called()
+        with mock.patch.object(clamupdate, "load_status",
+                              return_value={"ready": True, "stale": True}), \
+             mock.patch.object(clamupdate, "update_once",
+                              return_value=True) as update:
+            self.assertTrue(clamupdate.refresh_if_stale())
+            update.assert_called_once()
+        with mock.patch.object(clamupdate, "load_status",
+                              return_value={"ready": False, "stale": False}), \
+             mock.patch.object(clamupdate, "update_once",
+                              return_value=False) as update:
+            self.assertFalse(clamupdate.refresh_if_stale())
+            update.assert_called_once()
+
     def test_stale_status_warns_after_three_days(self):
         fake = self.fake_freshclam()
         self.assertTrue(clamupdate.update_once(freshclam=fake))

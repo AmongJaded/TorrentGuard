@@ -473,6 +473,8 @@ the background; the health strip shows the definition date. Definitions older
 than three days are amber, and a failed/missing update is red. Until one update
 has succeeded, a clean ClamAV result is recorded as **caution**, never safe.
 Update failures go to the app log and never interrupt downloads or scanning.
+CLI `download` and `scan` run `freshclam` before scanning when definitions are
+stale or have never updated.
 
 Every regular file is content-scanned. Small files are batched, while files
 larger than 2 GiB — the hard per-file limit of ClamAV 1.5.4 — are read in
