@@ -17,7 +17,7 @@ from tkinter import filedialog, messagebox, ttk
 from . import __version__, guard, netshield
 from .appstate import (AppState, Phase, Settings, context_action,
                        download_totals, human, human_time)
-from .theme import LABELS as THEME_LABELS, PALETTES, THEME_ART, THEME_FULL, THEME_SKIN
+from .theme import LABELS as THEME_LABELS, PALETTES, THEME_ART, THEME_BG, THEME_FULL, THEME_SKIN
 from .theme import name_of, palette
 from .ui_layout import (center_geometry, clamp_geometry, dialog_geometry,
                         fit_window)
@@ -58,8 +58,14 @@ def _use_theme(name: str) -> str:
 class TorrentGuardGUI:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
+        # Keep the fixed-width instrument layout predictable on 4K desktops.
+        try:
+            root.tk.call("tk", "scaling", 1.0)
+        except tk.TclError:
+            pass
         self._load_window_icons()
         root.bind("<Configure>", self._sync_theme_rail, add="+")
+        root.bind("<Configure>", self._sync_bg_position, add="+")
         self.state = AppState()
         self._theme = _use_theme(self.state.settings.theme)
         self._screen_w = max(640, root.winfo_screenwidth())
@@ -182,12 +188,12 @@ class TorrentGuardGUI:
         style.configure("TCheckbutton", background=BG, foreground=FG,
                         focuscolor=ACCENT)
         style.configure("Treeview", background=PANEL, fieldbackground=PANEL,
-                        foreground=FG, rowheight=32, borderwidth=0,
-                        relief="flat", font=(UI_FONT, 10))
+                        foreground=FG, rowheight=30, borderwidth=0,
+                        relief="flat", font=(UI_FONT, 8))
         style.configure("Treeview.Heading", background=PANEL,
                         foreground=_mix(MUTED, FG, 0.35),
-                        font=(UI_FONT, 10, "bold"), borderwidth=0,
-                        padding=(8, 7))
+                        font=(UI_FONT, 8, "bold"), borderwidth=0,
+                        padding=(6, 5))
         style.layout("Treeview", [
             ("Treeview.field", {"sticky": "nswe", "border": "0", "children": [
                 ("Treeview.padding", {"sticky": "nswe", "children": [
@@ -254,13 +260,47 @@ class TorrentGuardGUI:
         self.root.configure(bg=BG)
         self._apply_styles()
 
-        workspace = ttk.Frame(self.root)
-        workspace.pack(fill="both", expand=True)
-        self.workspace = workspace
-        outer = ttk.Frame(workspace, padding=(14, 10))
-        outer.pack(side="right", fill="both", expand=True)
-        self.outer = outer
-        self._build_theme_rail(workspace)
+        self._bg_photo = None
+        self.art_rail = None
+        bg_rel = THEME_BG.get(self._theme)
+        backdrop = (os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "assets", bg_rel)
+            if bg_rel else "")
+        use_backdrop = bool(backdrop and os.path.isfile(backdrop))
+        if use_backdrop:
+            try:
+                self._bg_photo = tk.PhotoImage(file=backdrop)
+            except tk.TclError:
+                self._bg_photo = None
+        if use_backdrop and self._bg_photo is not None:
+            self._bg_label = tk.Label(self.root, image=self._bg_photo,
+                                      bg=BG, borderwidth=0)
+            self._bg_label.place(x=0, y=0)
+            self.root.after(30, self._sync_bg_position)
+            try:
+                self.root.attributes("-alpha", 1.0)
+            except tk.TclError:
+                pass
+            workspace = ttk.Frame(self.root, width=760)
+            workspace.pack(side="left", fill="y")
+            workspace.pack_propagate(False)
+            self._backdrop_workspace = workspace
+            outer = ttk.Frame(workspace, padding=(14, 10))
+            outer.pack(fill="both", expand=True)
+            self.workspace = workspace
+            self.outer = outer
+        else:
+            try:
+                self.root.attributes("-alpha", 1.0)
+            except tk.TclError:
+                pass
+            workspace = ttk.Frame(self.root)
+            workspace.pack(fill="both", expand=True)
+            self.workspace = workspace
+            outer = ttk.Frame(workspace, padding=(14, 10))
+            outer.pack(side="right", fill="both", expand=True)
+            self.outer = outer
+            self._build_theme_rail(workspace)
 
         self._build_header(outer)
 
@@ -460,6 +500,28 @@ class TorrentGuardGUI:
         self._refresh_badges()
         self._refresh_jobs()
 
+    def _sync_bg_position(self, _event=None) -> None:
+        if not getattr(self, "_bg_label", None) or not self._bg_photo:
+            return
+        try:
+            if not self._bg_label.winfo_exists():
+                return
+            width = self.root.winfo_width()
+            image_w = self._bg_photo.width()
+            # At large/4K-DPI windows the form needs more room; keep the
+            # character to its right rather than clipping the table.
+            content_w = max(900, min(1450, int(width * 0.72)))
+            ws = getattr(self, "_backdrop_workspace", None)
+            if ws is not None and int(ws.cget("width")) != content_w:
+                ws.configure(width=content_w)
+            target_face = content_w + 150
+            x = max(target_face - 1450, width - image_w)
+            self._bg_label.place_configure(x=x, y=0)
+            self.root.tk.call("lower", self._bg_label._w,
+                              self.workspace._w)
+        except tk.TclError:
+            pass
+
     def _build_theme_rail(self, parent: ttk.Frame) -> None:
         """Full-body theme character on the right when the window is wide."""
         self.art_rail = None
@@ -571,9 +633,9 @@ class TorrentGuardGUI:
         if width < 80:
             return
         specs = {
-            "kind": (92, 0.06), "name": (155, 0.30), "status": (78, 0.09),
-            "percent": (56, 0.07), "speed": (84, 0.11), "peers": (52, 0.07),
-            "downloaded": (94, 0.12), "added": (64, 0.08),
+            "kind": (110, 0.06), "name": (190, 0.30), "status": (90, 0.09),
+            "percent": (60, 0.07), "speed": (90, 0.11), "peers": (60, 0.07),
+            "downloaded": (125, 0.12), "added": (75, 0.08),
         }
         minimum = sum(minimum for minimum, _weight in specs.values())
         extra = max(0, width - minimum - 4)
@@ -599,6 +661,7 @@ class TorrentGuardGUI:
                 self.state.process_queue()
             except Exception:                        # noqa: BLE001
                 pass
+            self._sync_bg_position()
             self._refresh_jobs()
             self._refresh_log()
             if self._dirty:

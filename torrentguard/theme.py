@@ -64,6 +64,11 @@ PALETTES: dict[str, dict[str, str]] = {
 # Portrait art used only by the anime themes.  The GUI loads these relative to
 # assets/; they are optional, so a missing file simply falls back to the flat
 # header.
+THEME_BG = {
+    "sakura": "themes/sakura-source.png",
+    "moonlit": "themes/moonlit-source.png",
+}
+
 THEME_ART = {
     "sakura": "themes/sakura.png",
     "moonlit": "themes/moonlit.png",

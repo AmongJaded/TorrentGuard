@@ -155,12 +155,12 @@ The same layout at 1024×768 is in
 
   ![appearance and theme swatches](docs/screenshots/appearance.png)
 
-* **Anime skins.** Sakura, Moonlit and Matcha include full-body character art in
-  a full-height left skin; the download UI stays in a readable column on the
-  right. The skin appears at 1180 px and wider and hides on narrow 1024 px
-  windows so the table remains usable. Art is generated locally with Short
-  Studio; every shipped figure was checked for a complete head-to-toe body,
-  intact hands/feet, a single subject and no text or watermarks.
+* **Anime skins.** Sakura and Moonlit use supplied 1920x1080 artwork as
+  full-window backdrops, with the download UI in a readable left column so the
+  character's face and body stay unobscured on the right. Matcha uses a
+  full-height generated character skin. Tk/X11 here cannot make individual
+  panels transparent, so the UI column is opaque; it is deliberately kept left
+  of the character rather than laid over her.
 
   | Sakura | Moonlit | Matcha |
   | --- | --- | --- |
