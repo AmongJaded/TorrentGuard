@@ -38,6 +38,50 @@ PALETTES: dict[str, dict[str, str]] = {
         "accent": "#1f6f5a", "accent_fg": "#fbf9f3",
         "border": "#d8d0c1", "selection": "#dce8de", "field": "#fffdf7",
     },
+    "sakura": {
+        "bg": "#fbf4f2", "panel": "#fffbfa", "panel_alt": "#f6e7e4",
+        "header": "#f3e1df", "fg": "#2a2022", "muted": "#7b6c6e",
+        "ok": "#2f7d5e", "warn": "#a46932", "bad": "#b4455a",
+        "accent": "#b64b6a", "accent_fg": "#fffaf9",
+        "border": "#e8d1d1", "selection": "#f4dfe4", "field": "#fffdfc",
+    },
+    "moonlit": {
+        "bg": "#0d1220", "panel": "#151b2b", "panel_alt": "#1d2538",
+        "header": "#0a0f1a", "fg": "#edf1fa", "muted": "#9aa6bd",
+        "ok": "#6fd3b0", "warn": "#e0b77b", "bad": "#e08397",
+        "accent": "#a78bfa", "accent_fg": "#170f2e",
+        "border": "#263149", "selection": "#2d2549", "field": "#0b101a",
+    },
+    "matcha": {
+        "bg": "#f2f5ea", "panel": "#fbfcf7", "panel_alt": "#e6eddb",
+        "header": "#e8efe0", "fg": "#232a20", "muted": "#6c7566",
+        "ok": "#2f7d56", "warn": "#9b6b24", "bad": "#b04c54",
+        "accent": "#4a7c59", "accent_fg": "#ffffff",
+        "border": "#d5dfcc", "selection": "#dfead9", "field": "#fcfdf9",
+    },
+}
+
+# Portrait art used only by the anime themes.  The GUI loads these relative to
+# assets/; they are optional, so a missing file simply falls back to the flat
+# header.
+THEME_ART = {
+    "sakura": "themes/sakura.png",
+    "moonlit": "themes/moonlit.png",
+    "matcha": "themes/matcha.png",
+}
+
+# Full-body background art, used as a right-side character rail on wide windows.
+THEME_FULL = {
+    "sakura": "themes/sakura-full.png",
+    "moonlit": "themes/moonlit-full.png",
+    "matcha": "themes/matcha-full.png",
+}
+
+# Edge-to-edge left skin, 420x740.
+THEME_SKIN = {
+    "sakura": "themes/sakura-skin.png",
+    "moonlit": "themes/moonlit-skin.png",
+    "matcha": "themes/matcha-skin.png",
 }
 
 DEFAULT_THEME = "linen"
@@ -48,6 +92,9 @@ LABELS = {
     "nord": "Nord (blue-grey)",
     "daylight": "Daylight (cool light)",
     "linen": "Linen (warm light)",
+    "sakura": "Sakura (anime light)",
+    "moonlit": "Moonlit (anime dark)",
+    "matcha": "Matcha (anime light)",
 }
 
 

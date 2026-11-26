@@ -154,6 +154,17 @@ The same layout at 1024×768 is in
   `~/.config/torrentguard/settings.json`.
 
   ![appearance and theme swatches](docs/screenshots/appearance.png)
+
+* **Anime skins.** Sakura, Moonlit and Matcha include full-body character art in
+  a full-height left skin; the download UI stays in a readable column on the
+  right. The skin appears at 1180 px and wider and hides on narrow 1024 px
+  windows so the table remains usable. Art is generated locally with Short
+  Studio; every shipped figure was checked for a complete head-to-toe body,
+  intact hands/feet, a single subject and no text or watermarks.
+
+  | Sakura | Moonlit | Matcha |
+  | --- | --- | --- |
+  | ![Sakura skin](docs/screenshots/main-sakura.png) | ![Moonlit skin](docs/screenshots/main-moonlit.png) | ![Matcha skin](docs/screenshots/main-matcha.png) |
 * **Scans show progress and are reversible.** A scan streams
   `files done / total`, the current file and live dangerous/caution counts into
   the job; Stop cancels it. *Menu → Quarantine* lists every quarantined file

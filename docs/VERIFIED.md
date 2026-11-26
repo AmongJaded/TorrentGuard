@@ -885,6 +885,16 @@ accent) and apply immediately. Dark themes remain selectable. Theme tests pass
 for every palette; GUI self-test grew to 87 widgets and the settings dialog to
 112.
 
+**Anime skins.** Sakura, Moonlit and Matcha now use a full-height,
+edge-to-edge character skin on the left; the UI moves to a readable right-hand
+column at 1180 px and wider, and the skin hides at 1024 px to protect the
+table. Three full-body illustrations were generated locally with Short Studio
+at 512x320/384x768 depending on available VRAM. Shipped figures were inspected
+for a complete head-to-toe body, hands/feet, one subject, no text/watermark and
+no duplicated limbs. The skin files are 420x740 RGB with the original artwork
+as the background; the avatar thumbnails remain in Appearance. GUI self-test
+now reports 90 widgets and the settings dialog 133. 275 tests pass.
+
 **Packages.** `tools/make_release.sh` produced:
 `TorrentGuard-1.0.0-steamos.run` (166 MB, vendored ClamAV included),
 `TorrentGuard-1.0.0-steamos.tar.gz`, and
