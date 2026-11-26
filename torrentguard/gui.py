@@ -17,7 +17,7 @@ from tkinter import filedialog, messagebox, ttk
 from . import __version__, guard, netshield
 from .appstate import (AppState, Phase, Settings, context_action,
                        download_totals, human, human_time)
-from .theme import LABELS as THEME_LABELS, PALETTES, THEME_ART, THEME_BG, THEME_FULL, THEME_SKIN
+from .theme import LABELS as THEME_LABELS, PALETTES
 from .theme import name_of, palette
 from .ui_layout import (center_geometry, clamp_geometry, dialog_geometry,
                         fit_window)
@@ -64,8 +64,6 @@ class TorrentGuardGUI:
         except tk.TclError:
             pass
         self._load_window_icons()
-        root.bind("<Configure>", self._sync_theme_rail, add="+")
-        root.bind("<Configure>", self._sync_bg_position, add="+")
         self.state = AppState()
         self._theme = _use_theme(self.state.settings.theme)
         self._screen_w = max(640, root.winfo_screenwidth())
@@ -189,10 +187,10 @@ class TorrentGuardGUI:
                         focuscolor=ACCENT)
         style.configure("Treeview", background=PANEL, fieldbackground=PANEL,
                         foreground=FG, rowheight=30, borderwidth=0,
-                        relief="flat", font=(UI_FONT, 8))
+                        relief="flat", font=(UI_FONT, 9))
         style.configure("Treeview.Heading", background=PANEL,
                         foreground=_mix(MUTED, FG, 0.35),
-                        font=(UI_FONT, 8, "bold"), borderwidth=0,
+                        font=(UI_FONT, 9, "bold"), borderwidth=0,
                         padding=(6, 5))
         style.layout("Treeview", [
             ("Treeview.field", {"sticky": "nswe", "border": "0", "children": [
@@ -260,48 +258,12 @@ class TorrentGuardGUI:
         self.root.configure(bg=BG)
         self._apply_styles()
 
-        self._bg_photo = None
-        self.art_rail = None
-        bg_rel = THEME_BG.get(self._theme)
-        backdrop = (os.path.join(os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__))), "assets", bg_rel)
-            if bg_rel else "")
-        use_backdrop = bool(backdrop and os.path.isfile(backdrop))
-        if use_backdrop:
-            try:
-                self._bg_photo = tk.PhotoImage(file=backdrop)
-            except tk.TclError:
-                self._bg_photo = None
-        if use_backdrop and self._bg_photo is not None:
-            self._bg_label = tk.Label(self.root, image=self._bg_photo,
-                                      bg=BG, borderwidth=0)
-            self._bg_label.place(x=0, y=0)
-            self.root.after(30, self._sync_bg_position)
-            try:
-                self.root.attributes("-alpha", 1.0)
-            except tk.TclError:
-                pass
-            workspace = ttk.Frame(self.root, width=760)
-            workspace.pack(side="left", fill="y")
-            workspace.pack_propagate(False)
-            self._backdrop_workspace = workspace
-            outer = ttk.Frame(workspace, padding=(14, 10))
-            outer.pack(fill="both", expand=True)
-            self.workspace = workspace
-            self.outer = outer
-        else:
-            try:
-                self.root.attributes("-alpha", 1.0)
-            except tk.TclError:
-                pass
-            workspace = ttk.Frame(self.root)
-            workspace.pack(fill="both", expand=True)
-            self.workspace = workspace
-            outer = ttk.Frame(workspace, padding=(14, 10))
-            outer.pack(side="right", fill="both", expand=True)
-            self.outer = outer
-            self._build_theme_rail(workspace)
-
+        workspace = ttk.Frame(self.root)
+        workspace.pack(fill="both", expand=True)
+        self.workspace = workspace
+        outer = ttk.Frame(workspace, padding=(14, 10))
+        outer.pack(fill="both", expand=True)
+        self.outer = outer
         self._build_header(outer)
 
         bar = ttk.Frame(outer)
@@ -500,64 +462,6 @@ class TorrentGuardGUI:
         self._refresh_badges()
         self._refresh_jobs()
 
-    def _sync_bg_position(self, _event=None) -> None:
-        if not getattr(self, "_bg_label", None) or not self._bg_photo:
-            return
-        try:
-            if not self._bg_label.winfo_exists():
-                return
-            width = self.root.winfo_width()
-            image_w = self._bg_photo.width()
-            # At large/4K-DPI windows the form needs more room; keep the
-            # character to its right rather than clipping the table.
-            content_w = max(900, min(1450, int(width * 0.72)))
-            ws = getattr(self, "_backdrop_workspace", None)
-            if ws is not None and int(ws.cget("width")) != content_w:
-                ws.configure(width=content_w)
-            target_face = content_w + 150
-            x = max(target_face - 1450, width - image_w)
-            self._bg_label.place_configure(x=x, y=0)
-            self.root.tk.call("lower", self._bg_label._w,
-                              self.workspace._w)
-        except tk.TclError:
-            pass
-
-    def _build_theme_rail(self, parent: ttk.Frame) -> None:
-        """Full-body theme character on the right when the window is wide."""
-        self.art_rail = None
-        self.art_img = None
-        rel = THEME_SKIN.get(self._theme)
-        if not rel:
-            return
-        assets = os.path.join(os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__))), "assets")
-        path = os.path.join(assets, rel)
-        if not os.path.isfile(path):
-            return
-        try:
-            image = tk.PhotoImage(file=path)
-            factor = max(1, image.width() // 420)
-            self.art_img = image.subsample(factor, factor)
-        except tk.TclError:
-            self.art_img = None
-            return
-        rail = tk.Frame(parent, bg=BG, width=420)
-        rail.pack_propagate(False)
-        tk.Label(rail, image=self.art_img, bg=BG,
-                 borderwidth=0).pack(fill="both", expand=True)
-        self.art_rail = rail
-        self.root.after(30, self._sync_theme_rail)
-
-    def _sync_theme_rail(self, _event=None) -> None:
-        if not getattr(self, "art_rail", None):
-            return
-        show = self.root.winfo_width() >= 1180
-        packed = bool(self.art_rail.winfo_manager())
-        if show and not packed:
-            self.art_rail.pack(side="left", fill="y")
-        elif not show and packed:
-            self.art_rail.pack_forget()
-
     def _build_header(self, outer: ttk.Frame) -> None:
         assets = os.path.join(os.path.dirname(os.path.dirname(
             os.path.abspath(__file__))), "assets")
@@ -661,7 +565,6 @@ class TorrentGuardGUI:
                 self.state.process_queue()
             except Exception:                        # noqa: BLE001
                 pass
-            self._sync_bg_position()
             self._refresh_jobs()
             self._refresh_log()
             if self._dirty:
@@ -2354,7 +2257,6 @@ class SettingsWindow(tk.Toplevel):
         tiles = ttk.Frame(tab, style="Panel.TFrame")
         tiles.grid(row=4, column=0, columnspan=2, sticky="w", pady=(14, 0))
         current_key = self.state.settings.theme
-        self._theme_thumbs: list[tk.PhotoImage] = []
         for index, (key, colours) in enumerate(PALETTES.items()):
             selected = key == current_key
             card = tk.Frame(tiles, bg=colours["panel"],
@@ -2364,20 +2266,6 @@ class SettingsWindow(tk.Toplevel):
                             cursor="hand2")
             card.grid(row=index // 4, column=index % 4, padx=(0, 8),
                       pady=(0, 8), sticky="w")
-            art_rel = THEME_ART.get(key)
-            if art_rel:
-                art_path = os.path.join(os.path.dirname(os.path.dirname(
-                    os.path.abspath(__file__))), "assets", art_rel)
-                if os.path.isfile(art_path):
-                    try:
-                        image = tk.PhotoImage(file=art_path)
-                        factor = max(1, image.width() // 48)
-                        thumb = image.subsample(factor, factor)
-                        self._theme_thumbs.append(thumb)
-                        tk.Label(card, image=thumb, bg=colours["panel"],
-                                 cursor="hand2").pack()
-                    except tk.TclError:
-                        pass
             swatch = tk.Frame(card, bg=colours["bg"], width=112, height=30)
             swatch.pack(fill="x")
             swatch.pack_propagate(False)
@@ -2398,9 +2286,9 @@ class SettingsWindow(tk.Toplevel):
                             lambda _e, l=label: self._pick_theme(l))
             ToolTip(card, f"Apply {label}")
 
-        ttk.Label(tab, text="Linen, Sakura and Matcha are the light themes; "
-                            "Midnight, Graphite, Nord and Moonlit are the dark "
-                            "options. Themes apply immediately.",
+        ttk.Label(tab, text="Thirteen colour-only palettes: five light, eight "
+                            "dark. No character art is bundled. Themes apply "
+                            "immediately.",
                   style="PanelMuted.TLabel", wraplength=640).grid(
             row=5, column=0, columnspan=2, sticky="w", pady=(12, 0))
         ttk.Button(tab, text="Export settings…",

@@ -885,15 +885,11 @@ accent) and apply immediately. Dark themes remain selectable. Theme tests pass
 for every palette; GUI self-test grew to 87 widgets and the settings dialog to
 112.
 
-**Anime skins.** Sakura and Moonlit use the user-supplied 1920x1080 pictures as
-full-window backdrops; the UI sits in a 760 px left column so the character's
-face and body are never covered on the right. Tk/X11 in this environment does
-not composite per-widget transparency (verified with a foreground/background
-alpha probe), so this is an opaque UI column over a real picture, not a
-semi-transparent overlay. Matcha keeps a full-height generated character skin.
-Figures were inspected for complete bodies, intact hands/feet, one subject, no
-text/watermark and no duplicated limbs. GUI self-test reports 89 widgets with an
-anime theme active and 133 settings widgets; 275 tests pass.
+**Colour-only themes.** The three former anime themes are now Rose, Indigo
+and Sage, with the same colour relationships but no character art or image
+assets. Ember, Plum, Ocean, Sand and Porcelain were added, for thirteen
+palettes total. Appearance shows palette-only swatches and a dropdown; no
+backdrop or skin code remains in the GUI.
 
 **Packages.** `tools/make_release.sh` produced:
 `TorrentGuard-1.0.0-steamos.run` (166 MB, vendored ClamAV included),

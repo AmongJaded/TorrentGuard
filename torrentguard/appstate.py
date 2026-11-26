@@ -156,11 +156,18 @@ class AppState:
     def __init__(self, settings: Settings | None = None) -> None:
         loaded_from_config = settings is None
         self.settings = settings or load_settings()
+        changed = False
+        legacy = {"sakura": "rose", "moonlit": "indigo", "matcha": "sage"}
+        if self.settings.theme in legacy:
+            self.settings.theme = legacy[self.settings.theme]
+            changed = True
         if loaded_from_config and not self.settings.theme_chosen:
             # Daylight was the old unselected default; migrate once to Linen.
             if self.settings.theme == "daylight":
                 self.settings.theme = "linen"
             self.settings.theme_chosen = True
+            changed = True
+        if changed:
             try:
                 self.save_settings()
             except Exception:

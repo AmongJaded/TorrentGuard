@@ -148,23 +148,14 @@ The same layout at 1024×768 is in
 * **A calm telemetry hierarchy.** Live speed is the focal figure, with peers,
   downloaded and ETA quieter beside it. Health is a dot+label strip and job
   state is a dot+label, not another button. Empty states hide table chrome.
-* **Themes.** Settings → Appearance now shows clickable palette swatches for
-  **Linen (warm default)**, Midnight, Graphite, Nord and Daylight; the choice
-  applies instantly and is remembered in
-  `~/.config/torrentguard/settings.json`.
+* **Themes.** Settings → Appearance shows clickable palette swatches for
+  **thirteen colour-only themes**: Linen (warm default), Midnight, Graphite,
+  Nord, Daylight, Rose, Indigo, Sage, Ember, Plum, Ocean, Sand and Porcelain.
+  The choice applies instantly and is remembered in
+  `~/.config/torrentguard/settings.json`. No character art is bundled.
 
   ![appearance and theme swatches](docs/screenshots/appearance.png)
 
-* **Anime skins.** Sakura and Moonlit use supplied 1920x1080 artwork as
-  full-window backdrops, with the download UI in a readable left column so the
-  character's face and body stay unobscured on the right. Matcha uses a
-  full-height generated character skin. Tk/X11 here cannot make individual
-  panels transparent, so the UI column is opaque; it is deliberately kept left
-  of the character rather than laid over her.
-
-  | Sakura | Moonlit | Matcha |
-  | --- | --- | --- |
-  | ![Sakura skin](docs/screenshots/main-sakura.png) | ![Moonlit skin](docs/screenshots/main-moonlit.png) | ![Matcha skin](docs/screenshots/main-matcha.png) |
 * **Scans show progress and are reversible.** A scan streams
   `files done / total`, the current file and live dangerous/caution counts into
   the job; Stop cancels it. *Menu → Quarantine* lists every quarantined file

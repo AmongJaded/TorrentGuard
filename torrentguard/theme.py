@@ -38,55 +38,62 @@ PALETTES: dict[str, dict[str, str]] = {
         "accent": "#1f6f5a", "accent_fg": "#fbf9f3",
         "border": "#d8d0c1", "selection": "#dce8de", "field": "#fffdf7",
     },
-    "sakura": {
+    "rose": {
         "bg": "#fbf4f2", "panel": "#fffbfa", "panel_alt": "#f6e7e4",
         "header": "#f3e1df", "fg": "#2a2022", "muted": "#7b6c6e",
         "ok": "#2f7d5e", "warn": "#a46932", "bad": "#b4455a",
         "accent": "#b64b6a", "accent_fg": "#fffaf9",
         "border": "#e8d1d1", "selection": "#f4dfe4", "field": "#fffdfc",
     },
-    "moonlit": {
+    "indigo": {
         "bg": "#0d1220", "panel": "#151b2b", "panel_alt": "#1d2538",
         "header": "#0a0f1a", "fg": "#edf1fa", "muted": "#9aa6bd",
         "ok": "#6fd3b0", "warn": "#e0b77b", "bad": "#e08397",
         "accent": "#a78bfa", "accent_fg": "#170f2e",
         "border": "#263149", "selection": "#2d2549", "field": "#0b101a",
     },
-    "matcha": {
+    "sage": {
         "bg": "#f2f5ea", "panel": "#fbfcf7", "panel_alt": "#e6eddb",
         "header": "#e8efe0", "fg": "#232a20", "muted": "#6c7566",
         "ok": "#2f7d56", "warn": "#9b6b24", "bad": "#b04c54",
         "accent": "#4a7c59", "accent_fg": "#ffffff",
         "border": "#d5dfcc", "selection": "#dfead9", "field": "#fcfdf9",
     },
-}
-
-# Portrait art used only by the anime themes.  The GUI loads these relative to
-# assets/; they are optional, so a missing file simply falls back to the flat
-# header.
-THEME_BG = {
-    "sakura": "themes/sakura-source.png",
-    "moonlit": "themes/moonlit-source.png",
-}
-
-THEME_ART = {
-    "sakura": "themes/sakura.png",
-    "moonlit": "themes/moonlit.png",
-    "matcha": "themes/matcha.png",
-}
-
-# Full-body background art, used as a right-side character rail on wide windows.
-THEME_FULL = {
-    "sakura": "themes/sakura-full.png",
-    "moonlit": "themes/moonlit-full.png",
-    "matcha": "themes/matcha-full.png",
-}
-
-# Edge-to-edge left skin, 420x740.
-THEME_SKIN = {
-    "sakura": "themes/sakura-skin.png",
-    "moonlit": "themes/moonlit-skin.png",
-    "matcha": "themes/matcha-skin.png",
+    "ember": {
+        "bg": "#171110", "panel": "#211815", "panel_alt": "#2c1f1a",
+        "header": "#120d0c", "fg": "#f6ece5", "muted": "#b09a8d",
+        "ok": "#7fc89b", "warn": "#e5a15e", "bad": "#e07878",
+        "accent": "#e0864f", "accent_fg": "#25120a",
+        "border": "#3a2a23", "selection": "#3b261d", "field": "#120d0c",
+    },
+    "plum": {
+        "bg": "#140f18", "panel": "#1d1622", "panel_alt": "#281d31",
+        "header": "#100b13", "fg": "#f3eaf6", "muted": "#a99aae",
+        "ok": "#86cfa9", "warn": "#dcb273", "bad": "#dd7e8d",
+        "accent": "#c084d8", "accent_fg": "#1c1024",
+        "border": "#35293e", "selection": "#34223f", "field": "#100b13",
+    },
+    "ocean": {
+        "bg": "#07141a", "panel": "#0d1e26", "panel_alt": "#132a33",
+        "header": "#061015", "fg": "#e8f3f6", "muted": "#8fa8b0",
+        "ok": "#65c9a2", "warn": "#e0b36b", "bad": "#df7b89",
+        "accent": "#3fb6cf", "accent_fg": "#041a20",
+        "border": "#1c3742", "selection": "#123a43", "field": "#061015",
+    },
+    "sand": {
+        "bg": "#f2eadc", "panel": "#fbf6ec", "panel_alt": "#e9ddca",
+        "header": "#eee3d1", "fg": "#2a241b", "muted": "#746a5b",
+        "ok": "#3c7d59", "warn": "#9a6a24", "bad": "#b64a4a",
+        "accent": "#9c6b39", "accent_fg": "#fffaf1",
+        "border": "#d9c9b2", "selection": "#eadac3", "field": "#fffdf7",
+    },
+    "porcelain": {
+        "bg": "#eef2f6", "panel": "#ffffff", "panel_alt": "#e1e8ef",
+        "header": "#e8eef4", "fg": "#16212b", "muted": "#617180",
+        "ok": "#2d7f63", "warn": "#9a691f", "bad": "#b53f4e",
+        "accent": "#2f6fba", "accent_fg": "#ffffff",
+        "border": "#ccd8e3", "selection": "#dce8f4", "field": "#f9fbfd",
+    },
 }
 
 DEFAULT_THEME = "linen"
@@ -97,9 +104,14 @@ LABELS = {
     "nord": "Nord (blue-grey)",
     "daylight": "Daylight (cool light)",
     "linen": "Linen (warm light)",
-    "sakura": "Sakura (anime light)",
-    "moonlit": "Moonlit (anime dark)",
-    "matcha": "Matcha (anime light)",
+    "rose": "Rose (light)",
+    "indigo": "Indigo (dark)",
+    "sage": "Sage (light)",
+    "ember": "Ember (warm dark)",
+    "plum": "Plum (dark)",
+    "ocean": "Ocean (dark)",
+    "sand": "Sand (warm light)",
+    "porcelain": "Porcelain (light)",
 }
 
 
