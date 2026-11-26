@@ -328,9 +328,12 @@ def final_progress_fields(snap: dict, history: list[int]) -> dict:
         "percent": 100.0 if snap.get("complete") else round(snap.get("percent", 0), 1),
         "rate": 0, "peers": 0, "eta": None,
         "downloaded": snap.get("downloaded", 0), "uploaded": 0,
+        "verified": snap.get("verified", 0),
         "size": snap.get("total", 0),
         "pieces": f"{snap.get('pieces_done', 0)}/{snap.get('pieces_total', 0)}",
         "peers_detail": [], "rate_history": history,
+        "peers_kicked": snap.get("peers_kicked", 0),
+        "churn_log": snap.get("churn_log", []),
     }
 
 
@@ -421,6 +424,8 @@ def _cmd_download(args: argparse.Namespace) -> int:
         read_timeout=args.read_timeout,
         no_progress_timeout=args.give_up_after,
         no_peers_timeout=args.give_up_after,
+        peer_min_kbps=max(0.0, args.peer_min_kbps),
+        peer_churn=not args.no_peer_churn,
     )
     policy = guard.Policy(quarantine_caution=args.quarantine_caution,
                           clamav=args.clamav or None,
@@ -454,11 +459,14 @@ def _cmd_download(args: argparse.Namespace) -> int:
             jobs_mod.update(job_id, percent=round(snap["percent"], 1),
                             rate=round(snap["rate"], 0), peers=snap["peers"],
                             downloaded=snap["downloaded"],
+                            verified=snap["verified"],
                             uploaded=snap["uploaded"],
                             pieces=f"{snap['pieces_done']}/{snap['pieces_total']}",
                             name=snap.get("name", ""),
                             rate_history=history,
                             peers_detail=snap.get("peers_detail", []),
+                            peers_kicked=snap.get("peers_kicked", 0),
+                            churn_log=snap.get("churn_log", []),
                             status="running")
         if scanner is not None:
             scanner.log = lambda message: jobs_mod.update(
@@ -1200,6 +1208,11 @@ def build_parser() -> argparse.ArgumentParser:
                       help="port to advertise to trackers (nothing listens on "
                            "it; some trackers dislike 0)")
     p_dl.add_argument("--read-timeout", type=float, default=90.0)
+    p_dl.add_argument("--peer-min-kbps", type=float, default=32.0,
+                      help="evict a non-sole peer below this KiB/s after the "
+                           "grace period when the swarm is full (default 32)")
+    p_dl.add_argument("--no-peer-churn", action="store_true",
+                      help="never evict slow/idle peers")
     p_dl.add_argument("--resume-state", default=None, help=argparse.SUPPRESS)
     p_dl.set_defaults(func=cmd_download)
 

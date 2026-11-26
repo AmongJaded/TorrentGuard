@@ -79,7 +79,7 @@ class EngineConfig:
     peer_churn: bool = True             # evict unproductive peers, find better ones
     peer_grace_seconds: float = 20.0    # give a new connection time to prove itself
     peer_idle_seconds: float = 35.0     # no block for this long -> evict
-    peer_min_kbps: float = 8.0          # below this after the grace period -> evict
+    peer_min_kbps: float = 32.0         # below this after the grace period -> evict
     peer_bad_cooldown: float = 300.0    # seconds before reconnecting an evicted peer
     min_pipeline: int = 4               # request depth floor
     max_pipeline: int = 48              # request depth ceiling for fast peers
@@ -238,6 +238,7 @@ class Engine:
             "peers": peers_up,
             "choked": sum(1 for p in self.peers.values() if p.choked),
             "peers_kicked": self.stats["peers_kicked"],
+            "churn_log": list(self.churn_log[-20:]),
             "early_announces": self.stats["early_announces"],
             "peers_detail": [
                 {"addr": peer.key, "downloaded": peer.downloaded,
@@ -527,9 +528,12 @@ class Engine:
             limit = self.cfg.peer_idle_seconds * 4 if sole else self.cfg.peer_idle_seconds
             if idle > limit:
                 return True, f"idle for {idle:.0f}s"
-        if (not sole and peer.rate > 0
-                and peer.rate < self.cfg.peer_min_kbps * 1024
-                and idle > self.cfg.peer_idle_seconds):
+        if (not sole and age > self.cfg.peer_grace_seconds
+                and peer.rate > 0 and peer.rate < self.cfg.peer_min_kbps * 1024
+                and (len(self.peers) >= self.cfg.max_peers or self.candidates)):
+            # A peer that trickles a block every few seconds is not idle, but
+            # it still occupies a scarce slot in a full swarm.  Evict it so a
+            # faster candidate can connect.
             return True, f"too slow ({peer.rate / 1024:.0f} KiB/s)"
         return False, ""
 

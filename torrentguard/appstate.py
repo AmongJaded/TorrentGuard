@@ -82,6 +82,35 @@ class FileRow:
         return "[x]" if self.selected else "[ ]"
 
 
+def download_totals(job: dict) -> tuple[int, int]:
+    """(verified/total bytes) for a download job.
+
+    ``downloaded`` is this session's wire bytes; after a resume it starts near
+    zero even when most pieces are already on disk. Prefer the persistent
+    ``verified`` byte count so a resumed 81% job never looks like a new one.
+    """
+    total = int(job.get("size") or 0)
+    raw = job.get("verified")
+    if raw is None:
+        verified = int(job.get("downloaded") or 0)
+        try:
+            percent = float(job.get("percent") or 0)
+        except (TypeError, ValueError):
+            percent = 0.0
+        if total and 0 < percent < 100 and job.get("status") != "done":
+            # Legacy records have no verified byte count; percent is derived
+            # from verified pieces, so use it rather than session bytes.
+            verified = max(verified, int(total * percent / 100))
+    else:
+        try:
+            verified = int(raw)
+        except (TypeError, ValueError):
+            verified = 0
+    if job.get("status") == "done" and total:
+        verified = max(verified, total)
+    return verified, total
+
+
 def human(n: float) -> str:
     for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
         if abs(n) < 1024 or unit == "TiB":
@@ -314,12 +343,61 @@ class AppState:
                 return False, f"VPN guard: {reason}"
         return True, ""
 
+    def _job_data_key(self, job: dict) -> str:
+        folder = job.get("download_dir") or self.settings.download_dir
+        target = job.get("data_path") or os.path.join(
+            folder, job.get("label") or "")
+        return os.path.abspath(target)
+
+    def _progress_key(self, job: dict) -> tuple[float, int]:
+        percent = job.get("percent")
+        try:
+            percent = float(percent)
+        except (TypeError, ValueError):
+            percent = 0.0
+        pieces = str(job.get("pieces") or "")
+        try:
+            done = int(pieces.split("/", 1)[0])
+        except (ValueError, IndexError):
+            done = 0
+        return percent, done
+
     def duplicate_jobs(self) -> list[dict]:
         if not self.torrent_path:
             return []
-        return [job for job in self.jobs()
-                if job.get("source") == self.torrent_path
-                and job.get("status") in ("running", "paused", "done")]
+        target = os.path.abspath(os.path.join(
+            self.settings.download_dir,
+            self.meta.name if self.meta is not None else ""))
+        found = []
+        for job in self.jobs():
+            if job.get("status") not in ("running", "paused", "stopped",
+                                         "error", "done"):
+                continue
+            if (job.get("source") == self.torrent_path
+                    or self._job_data_key(job) == target):
+                found.append(job)
+        return found
+
+    def best_resume_job(self, job_id: str) -> dict | None:
+        """Pick the same-data job with the most verified progress.
+
+        A paused/stopped job from a missing intermediate state can sit at 0%
+        while a sibling record for the same download already has most pieces.
+        Resuming the 0% record looks like starting over, so prefer the sibling.
+        """
+        job = self.job(job_id)
+        if job is None:
+            return None
+        key = self._job_data_key(job)
+        candidates = [
+            item for item in self.jobs()
+            if self._job_data_key(item) == key
+            and item.get("status") in ("running", "paused", "stopped",
+                                       "error", "failed")
+        ]
+        if not candidates:
+            return job
+        return max(candidates, key=self._progress_key)
 
     def data_path_for(self, job: dict) -> str:
         folder = job.get("download_dir") or self.settings.download_dir
@@ -497,12 +575,22 @@ class AppState:
         return ok
 
     def resume_job(self, job_id: str) -> bool:
-        job = jobs.resume(job_id)
-        if job is None:
+        target = self.best_resume_job(job_id)
+        if target is None:
             self.log(f"job {job_id} cannot be resumed")
+            self._changed()
+            return False
+        resumed_id = target["id"]
+        job = jobs.resume(resumed_id)
+        if job is None:
+            self.log(f"job {resumed_id} cannot be resumed")
         else:
-            self.selected_job = job_id
-            self.log(f"job {job_id} resumed")
+            self.selected_job = resumed_id
+            if resumed_id != job_id:
+                self.log(f"resumed {resumed_id} instead of {job_id}: "
+                         "same data has more progress")
+            else:
+                self.log(f"job {resumed_id} resumed")
         self._changed()
         return job is not None
 
@@ -667,15 +755,15 @@ class AppState:
             percent = job.get("percent", 0)
             rate = job.get("rate", 0) or 0
             peers = job.get("peers", 0)
-            downloaded = job.get("downloaded", 0)
-            total = job.get("size") or 0
+            downloaded, total = download_totals(job)
             left = max(0, total - downloaded) if total else 0
             eta = left / rate if rate and left else None
             return (f"{percent:.1f}%   {human(rate)}/s   peers {peers}   "
                     f"{human(downloaded)} of {human(total) if total else '?'}   "
                     f"eta {human_time(eta)}")
         if status == "done":
-            return (f"complete — {human(job.get('downloaded', 0))} downloaded, "
+            downloaded, _total = download_totals(job)
+            return (f"complete — {human(downloaded)} downloaded, "
                     f"{human(job.get('uploaded', 0))} uploaded")
         if status == "error":
             return f"stopped: {job.get('error') or 'see log'}"

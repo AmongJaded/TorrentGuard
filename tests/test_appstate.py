@@ -4,6 +4,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -333,6 +334,46 @@ class TestCleanup(IsolatedStateDir):
         jobs_mod._write(job)
         return job
 
+
+    def test_duplicate_jobs_match_data_not_just_source(self):
+        _, raw, _ = build([(["a.mkv"], b"a" * 500)])
+        state = AppState(Settings(download_dir=self.tmp))
+        state.resolve(write_torrent(raw, self.tmp))
+        target = os.path.join(self.tmp, state.meta.name)
+        self._job(job_id="other", source="different.torrent",
+                  data_path=target, label=state.meta.name, status="paused")
+        self.assertEqual(len(state.duplicate_jobs()), 1)
+
+    def test_resume_prefers_highest_progress_duplicate(self):
+        _, raw, _ = build([(["a.mkv"], b"a" * 500)])
+        state = AppState(Settings(download_dir=self.tmp))
+        state.resolve(write_torrent(raw, self.tmp))
+        target = os.path.join(self.tmp, state.meta.name)
+        self._job(job_id="zero", data_path=target, label=state.meta.name,
+                  status="stopped", percent=0.0, pieces="0/1")
+        self._job(job_id="high", data_path=target, label=state.meta.name,
+                  status="paused", percent=81.4, pieces="10868/13345")
+        best = state.best_resume_job("zero")
+        self.assertEqual(best["id"], "high")
+
+    def test_resume_job_selects_the_best_duplicate(self):
+        _, raw, _ = build([(["a.mkv"], b"a" * 500)])
+        state = AppState(Settings(download_dir=self.tmp))
+        state.resolve(write_torrent(raw, self.tmp))
+        target = os.path.join(self.tmp, state.meta.name)
+        self._job(job_id="zero", data_path=target, label=state.meta.name,
+                  status="stopped", percent=0.0, pieces="0/1")
+        self._job(job_id="high", data_path=target, label=state.meta.name,
+                  status="paused", percent=81.4, pieces="10868/13345")
+        calls = []
+        def fake_resume(job_id):
+            calls.append(job_id)
+            return jobs_mod.load(job_id)
+        with mock.patch.object(jobs_mod, "resume", fake_resume):
+            self.assertTrue(state.resume_job("zero"))
+        self.assertEqual(calls, ["high"])
+        self.assertEqual(state.selected_job, "high")
+
     def test_delete_data_removes_folder_and_record(self):
         state = AppState(Settings(download_dir=self.tmp))
         target = os.path.join(self.tmp, "demo")
@@ -360,6 +401,26 @@ class TestCleanup(IsolatedStateDir):
         self._job(source=state.torrent_path, status="done")
         self.assertEqual(len(state.duplicate_jobs()), 1)
 
+
+    def test_download_totals_prefers_verified_bytes(self):
+        from torrentguard.appstate import download_totals
+        job = {"size": 208 * 1024**3, "downloaded": 484 * 1024**2,
+               "verified": 170 * 1024**3, "percent": 81.5}
+        verified, total = download_totals(job)
+        self.assertEqual(total, 208 * 1024**3)
+        self.assertEqual(verified, 170 * 1024**3)
+
+    def test_download_totals_uses_percent_for_legacy_job(self):
+        from torrentguard.appstate import download_totals
+        job = {"size": 1000, "downloaded": 10, "percent": 80.0,
+               "status": "running"}
+        verified, total = download_totals(job)
+        self.assertEqual((verified, total), (800, 1000))
+
+    def test_download_totals_falls_back_to_session_bytes(self):
+        from torrentguard.appstate import download_totals
+        job = {"size": 1000, "downloaded": 10, "percent": 0.0}
+        self.assertEqual(download_totals(job), (10, 1000))
 
 class TestDisplayHelpers(unittest.TestCase):
     def test_human(self):

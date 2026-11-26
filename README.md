@@ -122,9 +122,10 @@ The main window shows **downloads**, not file lists:
   **speed graph**.
 * **Resume / Pause / Restart / Stop.** Resume continues a paused job, and for a
   stopped one it relaunches it from its saved command and pieces (so a stopped
-  download picks up where it left off). Pause freezes a live job (the whole
-  sandbox process tree); Restart stops and starts it again. Double-clicking a
-  row resumes it. **Share** offers a finished torrent for upload; **More ▾** has
+  download picks up where it left off). If duplicate rows exist for the same
+  data folder, Resume selects the row with the most verified progress instead
+  of a 0% duplicate. Pause freezes a live job (the whole sandbox process tree);
+  Restart stops and starts it again. Double-clicking a row resumes it. **Share** offers a finished torrent for upload; **More ▾** has
   open-folder, peers, remove-record and clear-finished.
 * **Settings…** has three tabs — speed limits, sharing (upload), and background
   jobs:
@@ -283,12 +284,16 @@ that rate drives three decisions:
   cooldown (5 min; 1 min for a sole source) so they are not reconnected in a
   loop.
 
-This is what turns "99 peers, 0 bytes" into a searching client: dead and
-choking connections make room for ones that actually send data. The policy is
-deliberately conservative — it never drops a sole source quickly — and all
-thresholds are `EngineConfig` fields (`peer_grace_seconds`, `peer_idle_seconds`,
-`peer_min_kbps`, `peer_bad_cooldown`, `min_pipeline`, `max_pipeline`,
-`peer_churn`). `torrentguard doctor` still reports the same invariants: no
+This is what turns "99 peers, 0 bytes" into a searching client: dead,
+choking and actively-trickling slow connections make room for ones that
+actually send data. The live details show how many peers were replaced, and the
+job record keeps the most recent churn reasons. A peer below `peer_min_kbps` is evicted after the grace
+period when the swarm is full or better candidates are known, even if it sends
+a tiny block often enough to avoid the idle timer; zero-rate new peers and sole
+sources are protected. All thresholds are `EngineConfig` fields
+(`peer_grace_seconds`, `peer_idle_seconds`, `peer_min_kbps`,
+`peer_bad_cooldown`, `min_pipeline`, `max_pipeline`, `peer_churn`). The download CLI exposes
+`--peer-min-kbps N` and `--no-peer-churn` for per-job tuning. `torrentguard doctor` still reports the same invariants: no
 listening, no upload.
 
 ## What is remembered across restarts

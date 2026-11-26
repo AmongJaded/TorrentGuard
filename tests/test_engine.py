@@ -422,6 +422,35 @@ class TestPeerChurn(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(kick)
         self.assertIn("idle", reason)
 
+
+    def test_active_but_slow_peer_is_kicked_when_candidates_exist(self):
+        engine = self.make_engine(peer_grace_seconds=1, peer_idle_seconds=5,
+                                  peer_min_kbps=32)
+        peer = FakeLivePeer("1.1.1.1:1", {0}, idle=1, rate=4 * 1024, age=100)
+        other = FakeLivePeer("2.2.2.2:2", {0}, idle=1, rate=4 * 1024, age=100)
+        engine.peers[peer.key] = peer
+        engine.peers[other.key] = other
+        engine.candidates["candidate"] = None
+        kick, reason = engine._should_kick(peer, time.monotonic())
+        self.assertTrue(kick)
+        self.assertIn("too slow", reason)
+
+    def test_slow_peer_kept_when_swarm_has_room(self):
+        engine = self.make_engine(peer_grace_seconds=1, peer_idle_seconds=5,
+                                  peer_min_kbps=32)
+        peer = FakeLivePeer("1.1.1.1:1", {0}, idle=1, rate=4 * 1024, age=100)
+        engine.peers[peer.key] = peer
+        kick, _ = engine._should_kick(peer, time.monotonic())
+        self.assertFalse(kick)
+
+
+    def test_snapshot_exposes_recent_churn(self):
+        engine = self.make_engine()
+        engine.churn_log = [{"peer": "1.1.1.1:1", "reason": "too slow", "rate": 4000}]
+        snap = engine.snapshot()
+        self.assertEqual(snap["peers_kicked"], 0)
+        self.assertEqual(snap["churn_log"][0]["reason"], "too slow")
+
     def test_pipeline_rewards_fast_peers(self):
         engine = self.make_engine()
         fast = FakeLivePeer("1.1.1.1:1", {0}, rate=2 * 1024 * 1024)

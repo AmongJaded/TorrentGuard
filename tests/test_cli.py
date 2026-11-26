@@ -22,7 +22,15 @@ def run_cli(*args, env_extra=None, stdin=None):
                           timeout=180, input=stdin)
 
 
+
 class TestVerifyCli(unittest.TestCase):
+
+    def test_download_churn_options(self):
+        parser = cli.build_parser()
+        args = parser.parse_args(["download", "x", "--peer-min-kbps", "64",
+                                  "--no-peer-churn"])
+        self.assertEqual(args.peer_min_kbps, 64.0)
+        self.assertTrue(args.no_peer_churn)
     def test_verify_accepts_good_and_flags_bad(self):
         payload = os.urandom(40_000)
         raw = mktorrent.build_torrent("v", [(["f.bin"], payload)],

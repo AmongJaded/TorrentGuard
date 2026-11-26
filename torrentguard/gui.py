@@ -15,7 +15,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from . import guard, netshield
-from .appstate import AppState, Phase, Settings, human, human_time
+from .appstate import AppState, Phase, Settings, download_totals, human, human_time
 from .theme import LABELS as THEME_LABELS
 from .theme import name_of, palette
 from .ui_layout import (center_geometry, clamp_geometry, dialog_geometry,
@@ -608,8 +608,7 @@ class TorrentGuardGUI:
         kind = job.get("kind", "download")
         rate = job.get("rate", 0) or 0
         peers = job.get("peers", 0) or 0
-        downloaded = job.get("downloaded", 0) or 0
-        total = job.get("size") or 0
+        downloaded, total = download_totals(job)
         live = status == "running"
         if not live:
             rate = 0
@@ -722,6 +721,9 @@ class TorrentGuardGUI:
                     text += f"   ·   {job['files']} file(s)"
                 if job.get("live_scan"):
                     text += "   ·   live scanning finished files"
+                kicked = int(job.get("peers_kicked", 0) or 0)
+                if kicked:
+                    text += f"   ·   replaced {kicked} slow/dead peer(s)"
             elif status == "done":
                 text = (f"complete — {human(downloaded)} downloaded"
                         + (f"   ·   {job['files']} file(s)"
@@ -1007,8 +1009,9 @@ class TorrentGuardGUI:
             if self.state.resume_job(job["id"]):
                 self._job_sig = ()
                 self._refresh_jobs()
-                if job["id"] in self._jobs:
-                    self.tree.selection_set(job["id"])
+                chosen = self.state.selected_job
+                if chosen in self._jobs:
+                    self.tree.selection_set(chosen)
 
     def _pause_selected(self) -> None:
         job = self._selected_job()
