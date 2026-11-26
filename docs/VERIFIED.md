@@ -861,6 +861,16 @@ widgets; main states rendered at 1280×800 and the fitted 976×708 window at
 1024×768. Context labels were verified for queued→Resume, done→Open folder,
 paused→Resume, running→Pause.
 
+**Final visual refinement.** The generated banner was replaced by a flat
+brand header (rounded icon, wordmark, save destination, version), the UI font
+is Cantarell, buttons are flat with a single teal primary, the health strip is
+dots plus muted text, table headers/rows were rebalanced, telemetry cards lost
+their boxes, save-path and status-badge updates were wired live, and the
+native white form controls/scrollbars were restyled for dark mode. The empty
+state now hides the table header/scrollbar entirely. These changes are
+presentation-only: 275 tests still pass, GUI smoke builds all dialogs, and
+`--selftest` reports 86 widgets.
+
 **Packages.** `tools/make_release.sh` produced:
 `TorrentGuard-1.0.0-steamos.run` (166 MB, vendored ClamAV included),
 `TorrentGuard-1.0.0-steamos.tar.gz`, and
