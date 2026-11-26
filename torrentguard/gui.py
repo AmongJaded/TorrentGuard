@@ -15,7 +15,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from . import guard, netshield
-from .appstate import AppState, Phase, Settings, download_totals, human, human_time
+from .appstate import (AppState, Phase, Settings, context_action,
+                       download_totals, human, human_time)
 from .theme import LABELS as THEME_LABELS
 from .theme import name_of, palette
 from .ui_layout import (center_geometry, clamp_geometry, dialog_geometry,
@@ -121,7 +122,7 @@ class TorrentGuardGUI:
                         font=("DejaVu Sans", 21, "bold"))
         style.configure("Sub.TLabel", background=BG, foreground=MUTED)
         style.configure("JobTitle.TLabel", background=PANEL, foreground=FG,
-                        font=("DejaVu Sans", 14, "bold"))
+                        font=("DejaVu Sans", 15, "bold"))
         style.configure("TButton", padding=(10, 6), background=PANEL_ALT,
                         foreground=FG, bordercolor=BORDER, focuscolor=ACCENT)
         style.map("TButton",
@@ -131,9 +132,12 @@ class TorrentGuardGUI:
                         foreground=ACCENT_FG, bordercolor=ACCENT,
                         font=("DejaVu Sans", 11, "bold"))
         style.map("Accent.TButton",
-                  background=[("active", _mix(ACCENT, "#ffffff", 0.18)),
+                  background=[("disabled", PANEL_ALT),
+                              ("active", _mix(ACCENT, "#ffffff", 0.18)),
                               ("pressed", _mix(ACCENT, "#000000", 0.15))],
-                  foreground=[("active", ACCENT_FG), ("pressed", ACCENT_FG)])
+                  foreground=[("disabled", MUTED),
+                              ("active", ACCENT_FG), ("pressed", ACCENT_FG)],
+                  bordercolor=[("disabled", BORDER)])
         style.configure("Panel.TCheckbutton", background=PANEL, foreground=FG,
                         focuscolor=ACCENT)
         style.map("Panel.TCheckbutton",
@@ -184,26 +188,29 @@ class TorrentGuardGUI:
         self._build_header(outer)
 
         bar = ttk.Frame(outer)
-        bar.pack(fill="x", pady=(9, 7))
-        self.btn_add = ttk.Button(bar, text="＋  Add torrent…",
+        bar.pack(fill="x", pady=(14, 10))
+        self.btn_add = ttk.Button(bar, text="Add torrent",
                                  style="Accent.TButton",
                                  command=self._add_torrent)
         self.btn_add.pack(side="left")
-        self.btn_paste = ttk.Button(bar, text="Paste magnet…",
+        self.btn_paste = ttk.Button(bar, text="Paste magnet",
                                    command=self._paste_magnet)
         self.btn_paste.pack(side="left", padx=(8, 0))
-        self.btn_settings = ttk.Button(bar, text="Settings…",
-                                      command=self._open_settings)
-        self.btn_settings.pack(side="left", padx=(8, 0))
-        self.btn_scan = ttk.Button(bar, text="Scan folder",
-                                  command=self._scan_folder)
-        self.btn_scan.pack(side="left", padx=(8, 0))
         ToolTip(self.btn_add, "Add a .torrent file (Ctrl+O)")
         ToolTip(self.btn_paste, "Paste a magnet link (Ctrl+N)")
-        ToolTip(self.btn_settings, "Theme, scan threads, queue and VPN settings (Ctrl+,)")
-        ToolTip(self.btn_scan, "Scan every file in the download folder; large files are scanned in chunks")
-        self.active_label = ttk.Label(bar, text="", style="Muted.TLabel")
-        self.active_label.pack(side="right")
+        app_menu = ttk.Menubutton(bar, text="Menu ▾", style="TButton")
+        menu = tk.Menu(app_menu, tearoff=0, bg=PANEL, fg=FG,
+                       activebackground=SELECTION, activeforeground=FG,
+                       bd=0, activeborderwidth=0)
+        menu.add_command(label="Scan folder", command=self._scan_folder)
+        menu.add_command(label="Watch folder", command=self._watch_folder)
+        menu.add_command(label="Quarantine", command=self._open_quarantine)
+        menu.add_separator()
+        menu.add_command(label="Keyboard shortcuts", command=self._open_help)
+        menu.add_command(label="Settings", command=self._open_settings)
+        app_menu.configure(menu=menu)
+        app_menu.pack(side="right")
+        ToolTip(app_menu, "Scan folder, watch folder, quarantine, help and settings")
         self.toolbar = bar
         self.toast = tk.Frame(outer, bg=PANEL_ALT)
         self.toast_label = tk.Label(self.toast, text="", bg=PANEL_ALT, fg=FG,
@@ -218,41 +225,59 @@ class TorrentGuardGUI:
                                                   pady=4)
 
         ttk.Separator(outer).pack(fill="x", pady=(0, 8))
-        jobs_frame = ttk.Frame(outer, style="Panel.TFrame", padding=(12, 8))
-        jobs_frame.pack(fill="both", expand=True)
+        jobs_border = tk.Frame(outer, bg=BORDER)
+        jobs_border.pack(fill="both", expand=True)
+        jobs_frame = ttk.Frame(jobs_border, style="Panel.TFrame",
+                               padding=(14, 10))
+        jobs_frame.pack(fill="both", expand=True, padx=1, pady=1)
         top = ttk.Frame(jobs_frame, style="Panel.TFrame")
         top.pack(fill="x")
+        accent = tk.Frame(top, bg=ACCENT, width=3, height=22)
+        accent.pack(side="left", padx=(0, 9))
+        accent.pack_propagate(False)
         ttk.Label(top, text="Downloads", style="Panel.TLabel",
-                  font=("DejaVu Sans", 13, "bold")).pack(side="left")
-        more = ttk.Menubutton(top, text="More ▾", style="TButton")
-        menu = tk.Menu(more, tearoff=0, bg=PANEL, fg=FG,
+                  font=("DejaVu Sans", 15, "bold")).pack(side="left")
+        self.active_label = ttk.Label(top, text="", style="PanelMuted.TLabel")
+        self.active_label.pack(side="left", padx=(12, 0))
+        actionbox = ttk.Frame(top, style="Panel.TFrame")
+        actionbox.pack(side="right")
+        self.context_btn = ttk.Button(actionbox, text="Resume",
+                                      style="Accent.TButton",
+                                      command=self._context_action,
+                                      state="disabled")
+        self.context_btn.pack(side="left")
+        ToolTip(self.context_btn, "Act on the selected download")
+        actions = ttk.Menubutton(actionbox, text="Actions ▾", style="TButton")
+        menu = tk.Menu(actions, tearoff=0, bg=PANEL, fg=FG,
                        activebackground=SELECTION, activeforeground=FG,
-                       bd=0)
+                       bd=0, activeborderwidth=0)
+        for label, command in (("Pause", self._pause_selected),
+                               ("Resume", self._resume_selected),
+                               ("Restart", self._restart_selected),
+                               ("Stop", self._stop_selected)):
+            menu.add_command(label=label, command=command)
+        menu.add_separator()
         for label, command in (("Open folder", self._open_folder),
                                ("Scan selected", self._scan_selected),
-                               ("Open report", self._open_report_selected),
                                ("Verify files", self._verify_selected),
-                               ("Quarantine…", self._open_quarantine),
+                               ("Open report", self._open_report_selected),
                                ("View log", self._open_log_selected),
-                               ("Peers…", self._peers_selected),
-                               ("Watch folder", self._watch_folder),
-                               ("Keyboard shortcuts…", self._open_help),
-                               ("Pause all", self._pause_all),
-                               ("Resume all", self._resume_all),
-                               ("Delete data + record", self._delete_data_selected),
-                               ("Remove record", self._remove_selected),
-                               ("Clear finished", self._clear_finished)):
+                               ("Peers", self._peers_selected),
+                               ("Quarantine", self._open_quarantine)):
             menu.add_command(label=label, command=command)
-        more.configure(menu=menu)
-        more.pack(side="right", padx=3)
-        actions = [("Resume", self._resume_selected, "Accent.TButton"),
-                   ("Pause", self._pause_selected, "TButton"),
-                   ("Restart", self._restart_selected, "TButton"),
-                   ("Stop", self._stop_selected, "TButton"),
-                   ("Share", self._share_selected, "TButton")]
-        for text, command, style_name in reversed(actions):
-            ttk.Button(top, text=text, command=command,
-                       style=style_name).pack(side="right", padx=3)
+        menu.add_separator()
+        menu.add_command(label="Share", command=self._share_selected)
+        menu.add_separator()
+        menu.add_command(label="Pause all", command=self._pause_all)
+        menu.add_command(label="Resume all", command=self._resume_all)
+        menu.add_separator()
+        menu.add_command(label="Delete data + record",
+                         command=self._delete_data_selected)
+        menu.add_command(label="Remove record", command=self._remove_selected)
+        menu.add_command(label="Clear finished", command=self._clear_finished)
+        actions.configure(menu=menu)
+        actions.pack(side="left", padx=(8, 0))
+        ToolTip(actions, "All download actions, grouped")
 
         wrap = ttk.Frame(jobs_frame, style="Panel.TFrame")
         wrap.pack(fill="both", expand=True, pady=(10, 0))
@@ -285,10 +310,7 @@ class TorrentGuardGUI:
                  font=("DejaVu Sans", 15, "bold")).pack()
         tk.Label(self.empty_state,
                  text="Add a .torrent or paste a magnet to get started.",
-                 bg=PANEL, fg=MUTED).pack(pady=(4, 10))
-        ttk.Button(self.empty_state, text="＋  Add torrent…",
-                   style="Accent.TButton",
-                   command=self._add_torrent).pack()
+                 bg=PANEL, fg=MUTED).pack(pady=(4, 0))
         ToolTip(self.tree, "Double-click a job to resume it; select one for details")
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self._select_changed())
         self.tree.bind("<Double-1>", lambda _e: self._resume_selected())
@@ -397,8 +419,8 @@ class TorrentGuardGUI:
         value = tk.Label(frame, text="—", bg=PANEL_ALT, fg=FG,
                          font=("DejaVu Sans", 15, "bold"), anchor="w")
         value.pack(anchor="w")
-        tk.Label(frame, text=caption.upper(), bg=PANEL_ALT, fg=MUTED,
-                 font=("DejaVu Sans", 8, "bold"), anchor="w").pack(anchor="w")
+        tk.Label(frame, text=caption, bg=PANEL_ALT, fg=MUTED,
+                 font=("DejaVu Sans", 9), anchor="w").pack(anchor="w")
         return frame, value
 
     # -- responsive width / log height -----------------------------------
@@ -503,9 +525,10 @@ class TorrentGuardGUI:
             self._badge_labels = []
             self._badge_tooltips = []
             for index, (_text, _state) in enumerate(badges):
-                label = tk.Label(self.badges, font=("DejaVu Sans", 9, "bold"),
-                                 bg=PANEL_ALT, fg=OK, padx=9, pady=4)
-                label.pack(side="left", padx=(0, 5))
+                label = tk.Label(
+                    self.badges, font=("DejaVu Sans", 9, "bold"),
+                    bg=self.badges.cget("bg"), fg=OK, padx=0, pady=0)
+                label.pack(side="left", padx=(0, 15))
                 self._badge_labels.append(label)
                 self._badge_tooltips.append(
                     ToolTip(label, badge_tips[index]))
@@ -581,6 +604,7 @@ class TorrentGuardGUI:
         self.active_label.configure(
             text=f"{running} running · {paused} paused · "
                  f"{queued} queued · {len(fetched)} total")
+        self._refresh_actions()
         self._refresh_details()
 
     def _selected_job(self) -> dict | None:
@@ -590,7 +614,22 @@ class TorrentGuardGUI:
         return self._jobs.get(selection[0])
 
     def _select_changed(self) -> None:
+        self._refresh_actions()
         self._refresh_details()
+
+    def _refresh_actions(self) -> None:
+        job = self._selected_job()
+        label, action = context_action(job)
+        self.context_btn.configure(
+            text=label, state="normal" if action else "disabled")
+
+    def _context_action(self) -> None:
+        job = self._selected_job()
+        _label, action = context_action(job)
+        {"pause": self._pause_selected,
+         "stop": self._stop_selected,
+         "open_folder": self._open_folder,
+         "resume": self._resume_selected}.get(action, lambda: None)()
 
     def _refresh_details(self) -> None:
         job = self._selected_job()
@@ -840,25 +879,33 @@ class TorrentGuardGUI:
             self._begin(path)
 
     def _paste_magnet(self) -> None:
-        dialog = tk.Toplevel(self.root)
-        dialog.title("Add a magnet link — TorrentGuard")
-        dialog.configure(bg=BG)
-        dialog.geometry(_dialog_geometry(self.root, 780, 340))
-        dialog.minsize(620, 290)
-        dialog.resizable(True, True)
-        dialog.transient(self.root)
-        dialog.grab_set()
-        try:
-            if self.icon_img is not None:
-                dialog.iconphoto(True, self.icon_img)
-        except tk.TclError:
-            pass
+        """In-window magnet modal.
 
-        dialog.columnconfigure(0, weight=1)
-        dialog.rowconfigure(1, weight=1)
+        A Toplevel here hit a Tk/X11 stacking hole (parts of the main window
+        showed through); an overlay inside the main window is opaque, keeps the
+        action row visible and lets us use the same card styling everywhere.
+        """
+        ToolTip.hide_all()
+        existing = getattr(self, "_magnet_overlay", None)
+        if existing is not None:
+            try:
+                existing.destroy()
+            except tk.TclError:
+                pass
+            self._magnet_overlay = None
 
-        # -- header ------------------------------------------------------
-        header = tk.Frame(dialog, bg=PANEL, padx=18, pady=13)
+        overlay = tk.Frame(self.root, bg=BG)
+        overlay.place(relx=0, rely=0, relwidth=1, relheight=1)
+        overlay.lift()
+        self._magnet_overlay = overlay
+        width = max(600, min(760, max(640, self.root.winfo_width()) - 48))
+        card = tk.Frame(overlay, bg=PANEL, highlightthickness=1,
+                        highlightbackground=BORDER)
+        card.place(relx=0.5, rely=0.5, anchor="center", width=width, height=340)
+        card.columnconfigure(0, weight=1)
+        card.rowconfigure(1, weight=1)
+
+        header = tk.Frame(card, bg=PANEL, padx=18, pady=13)
         header.grid(row=0, column=0, sticky="ew")
         try:
             self._magnet_icon = self.icon_img.subsample(2, 2) \
@@ -871,23 +918,24 @@ class TorrentGuardGUI:
         titles = tk.Frame(header, bg=PANEL)
         titles.pack(side="left", fill="x", expand=True)
         tk.Label(titles, text="Add from a magnet link", bg=PANEL, fg=FG,
-                 font=("DejaVu Sans", 16, "bold"), anchor="w").pack(
-            fill="x")
+                 font=("DejaVu Sans", 16, "bold"), anchor="w").pack(fill="x")
         tk.Label(titles,
                  text="Paste a magnet link, or use the Paste button. "
                       "Right-click the box for Paste/Copy.",
                  bg=PANEL, fg=MUTED, font=("DejaVu Sans", 9),
                  anchor="w").pack(fill="x", pady=(2, 0))
-        tk.Frame(dialog, bg=ACCENT, height=2).grid(row=0, column=0,
-                                                   sticky="sew")
+        close = tk.Label(header, text="×", bg=PANEL, fg=MUTED,
+                         font=("DejaVu Sans", 18), cursor="hand2")
+        close.pack(side="right", padx=(10, 0))
+        close.bind("<Button-1>", lambda _e: overlay.destroy())
+        tk.Frame(card, bg=ACCENT, height=2).grid(row=0, column=0, sticky="sew")
 
-        # -- body --------------------------------------------------------
-        body = tk.Frame(dialog, bg=PANEL, padx=18, pady=14)
+        body = tk.Frame(card, bg=PANEL, padx=18, pady=14)
         body.grid(row=1, column=0, sticky="nsew")
         body.columnconfigure(0, weight=1)
         body.rowconfigure(1, weight=1)
-        tk.Label(body, text="MAGNET LINK", bg=PANEL, fg=MUTED,
-                 font=("DejaVu Sans", 8, "bold"), anchor="w").grid(
+        tk.Label(body, text="Magnet link", bg=PANEL, fg=MUTED,
+                 font=("DejaVu Sans", 9), anchor="w").grid(
             row=0, column=0, sticky="w")
         field = tk.Frame(body, bg=BORDER, padx=1, pady=1)
         field.grid(row=1, column=0, sticky="nsew", pady=(5, 6))
@@ -901,25 +949,24 @@ class TorrentGuardGUI:
         scroll = ttk.Scrollbar(field, orient="vertical", command=text.yview)
         text.configure(yscrollcommand=scroll.set)
         scroll.grid(row=0, column=1, sticky="ns")
-        text.focus_set()
 
         status = tk.Label(body, text="", bg=PANEL, fg=MUTED, anchor="w",
                           font=("DejaVu Sans", 9))
         status.grid(row=2, column=0, sticky="sw")
 
-        # -- actions (always visible, outside the expanding body) --------
-        footer = tk.Frame(dialog, bg=PANEL, padx=18, pady=12)
+        footer = tk.Frame(card, bg=PANEL, padx=18, pady=12)
         footer.grid(row=2, column=0, sticky="ew")
         paste_btn = ttk.Button(footer, text="Paste from clipboard")
         paste_btn.pack(side="left")
-        ttk.Button(footer, text="Cancel", command=dialog.destroy).pack(
-            side="right", padx=(6, 0))
-        add = ttk.Button(footer, text="Add magnet", style="Accent.TButton")
+        ttk.Button(footer, text="Cancel",
+                   command=overlay.destroy).pack(side="right", padx=(6, 0))
+        add = ttk.Button(footer, text="Add magnet",
+                         style="Accent.TButton")
         add.pack(side="right", padx=6)
 
         def paste_clipboard() -> None:
             try:
-                data = dialog.clipboard_get()
+                data = self.root.clipboard_get()
             except tk.TclError:
                 status.configure(text="The clipboard is empty.", fg=WARN)
                 return
@@ -940,7 +987,8 @@ class TorrentGuardGUI:
                 status.configure(text="Paste a magnet link first.", fg=BAD)
                 text.focus_set()
                 return
-            dialog.destroy()
+            overlay.destroy()
+            self._magnet_overlay = None
             self._begin(value)
 
         def popup(event) -> None:
@@ -961,15 +1009,17 @@ class TorrentGuardGUI:
                 menu.grab_release()
 
         text.bind("<Button-3>", popup)
+        text.bind("<Escape>", lambda _e: overlay.destroy())
         text.bind("<Control-Return>", lambda _e: (submit(), "break")[1])
-        dialog.bind("<Escape>", lambda _e: dialog.destroy())
         add.configure(command=submit)
         paste_btn.configure(command=paste_clipboard)
         ToolTip(paste_btn, "Read the clipboard without using Ctrl+V")
-        dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
-        dialog.update_idletasks()
-        dialog.lift()
-        dialog.focus_force()
+        for widget in (overlay, card, header, body, footer, text, close,
+                       add, paste_btn):
+            try:
+                widget.bind("<Escape>", lambda _e: overlay.destroy())
+            except tk.TclError:
+                pass
         text.focus_set()
 
     def _begin(self, source: str) -> None:
@@ -1244,31 +1294,45 @@ class FileSelectDialog(tk.Toplevel):
         self.transient(parent)
         self.grab_set()
 
-        head = ttk.Frame(self, style="Panel.TFrame", padding=12)
+        head = ttk.Frame(self, style="Panel.TFrame", padding=(16, 12))
         head.pack(fill="x")
         name = meta.name if meta else "?"
         total = human(meta.total_length) if meta else "?"
-        self.header = ttk.Label(head, text=f"{name}   ·   {total}",
+        title_row = ttk.Frame(head, style="Panel.TFrame")
+        title_row.pack(fill="x")
+        accent = tk.Frame(title_row, bg=ACCENT, width=3, height=22)
+        accent.pack(side="left", padx=(0, 9))
+        accent.pack_propagate(False)
+        self.header = ttk.Label(title_row, text=name,
                                 style="JobTitle.TLabel")
-        self.header.pack(anchor="w")
+        self.header.pack(side="left")
         if meta:
             counts = meta.risk_summary()["counts"]
             ttk.Label(head,
-                      text=f"safe {counts['safe']} · caution {counts['caution']} "
-                           f"· danger {counts['danger']}  —  executable/script "
-                           f"files start unticked (safe mode)",
-                      style="PanelMuted.TLabel").pack(anchor="w", pady=(2, 0))
+                      text=f"{total} · {len(meta.files)} files · "
+                           f"{counts['safe']} safe · {counts['caution']} caution "
+                           f"· {counts['danger']} blocked by type — executable/"
+                           f"script files start unticked",
+                      style="PanelMuted.TLabel").pack(anchor="w", pady=(3, 0))
+        ttk.Separator(self).pack(fill="x")
 
         table = ttk.Frame(self, style="Panel.TFrame", padding=(12, 8))
         table.pack(fill="both", expand=True)
         bar = ttk.Frame(table, style="Panel.TFrame")
         bar.pack(fill="x")
-        ttk.Button(bar, text="Safe only",
-                   command=lambda: self._bulk("safe")).pack(side="left")
-        ttk.Button(bar, text="All",
-                   command=lambda: self._bulk("all")).pack(side="left", padx=6)
-        ttk.Button(bar, text="None",
-                   command=lambda: self._bulk("none")).pack(side="left")
+        select = ttk.Menubutton(bar, text="Select ▾", style="TButton")
+        menu = tk.Menu(select, tearoff=0, bg=PANEL, fg=FG,
+                       activebackground=SELECTION, activeforeground=FG, bd=0)
+        menu.add_command(label="Safe files only",
+                         command=lambda: self._bulk("safe"))
+        menu.add_command(label="Select all",
+                         command=lambda: self._bulk("all"))
+        menu.add_command(label="Select none",
+                         command=lambda: self._bulk("none"))
+        select.configure(menu=menu)
+        select.pack(side="left")
+        ttk.Label(bar, text="Click a row to include or exclude",
+                  style="PanelMuted.TLabel").pack(side="left", padx=10)
         self.totals = ttk.Label(bar, text="", style="PanelMuted.TLabel")
         self.totals.pack(side="right")
 
@@ -1416,6 +1480,8 @@ class PeersDialog(tk.Toplevel):
 class ToolTip:
     """Small hover hint; no layout changes and no extra dependencies."""
 
+    _active: set["ToolTip"] = set()
+
     def __init__(self, widget: tk.Widget, text: str, delay: int = 500) -> None:
         self.widget = widget
         self.text = text
@@ -1425,6 +1491,7 @@ class ToolTip:
         widget.bind("<Enter>", self._schedule, add="+")
         widget.bind("<Leave>", self._hide, add="+")
         widget.bind("<ButtonPress>", self._hide, add="+")
+        type(self)._active.add(self)
 
     def _schedule(self, _event=None) -> None:
         self._cancel()
@@ -1453,6 +1520,11 @@ class ToolTip:
                          padx=8, pady=5, justify="left",
                          font=("DejaVu Sans", 9))
         label.pack()
+
+    @classmethod
+    def hide_all(cls) -> None:
+        for tip in list(cls._active):
+            tip._hide()
 
     def _hide(self, _event=None) -> None:
         self._cancel()
@@ -1521,8 +1593,6 @@ class LogDialog(tk.Toplevel):
         foot = ttk.Frame(self, style="Panel.TFrame", padding=12)
         foot.pack(fill="x")
         ttk.Button(foot, text="Close", command=self.destroy).pack(side="right")
-        ttk.Button(foot, text="Refresh", command=self._load).pack(
-            side="right", padx=6)
         self._mtime = None
         self._load()
         self._auto()
@@ -1603,10 +1673,13 @@ class QuarantineDialog(tk.Toplevel):
         self.status = ttk.Label(foot, text="", style="PanelMuted.TLabel")
         self.status.pack(side="left")
         ttk.Button(foot, text="Close", command=self.destroy).pack(side="right")
-        ttk.Button(foot, text="Refresh",
-                   command=self._refresh).pack(side="right", padx=6)
-        ttk.Button(foot, text="Restore clean",
-                   command=self._restore_clean).pack(side="right", padx=6)
+        more = ttk.Menubutton(foot, text="More ▾")
+        menu = tk.Menu(more, tearoff=0, bg=PANEL, fg=FG,
+                       activebackground=SELECTION, activeforeground=FG, bd=0)
+        menu.add_command(label="Refresh", command=self._refresh)
+        menu.add_command(label="Restore clean", command=self._restore_clean)
+        more.configure(menu=menu)
+        more.pack(side="right", padx=6)
         ttk.Button(foot, text="Delete", command=self._delete).pack(
             side="right", padx=6)
         ttk.Button(foot, text="Restore", style="Accent.TButton",

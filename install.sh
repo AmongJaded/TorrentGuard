@@ -53,7 +53,7 @@ if [[ ! -f "$ROOT/assets/torrentguard.png" ]]; then
 fi
 
 # 2. make sure the code actually imports and the CLI answers ------------------
-if ! PYTHONPATH="$ROOT" python3 -m torrentguard doctor >/dev/null 2>&1; then
+if ! PYTHONPATH="$ROOT" python3 -P -m torrentguard doctor >/dev/null 2>&1; then
   echo "the CLI failed its self check; run 'python3 -m torrentguard doctor'" >&2
   exit 1
 fi

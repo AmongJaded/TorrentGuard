@@ -108,6 +108,10 @@ The main window shows **downloads**, not file lists:
 
 ![main window](docs/screenshots/main-jobs.png)
 
+The same layout at 1024×768 is in
+[main-1024.png](docs/screenshots/main-1024.png); the empty state is
+[main-empty.png](docs/screenshots/main-empty.png).
+
 * **Add torrent…** or **Paste magnet…** — the torrent's metadata is resolved
   (magnet links are fetched from peers and hash-checked), then a **file
   selection dialog** opens once:
@@ -120,15 +124,16 @@ The main window shows **downloads**, not file lists:
 * The list shows every download and share with kind, status, %, speed, peers,
   size and age. Selecting one shows a progress bar, live stats, an ETA and a
   **speed graph**.
-* **Resume / Pause / Restart / Stop.** Resume continues a paused job, and for a
-  stopped one it relaunches it from its saved command and pieces (so a stopped
-  download picks up where it left off). If duplicate rows exist for the same
-  data folder, Resume selects the row with the most verified progress instead
-  of a 0% duplicate. Pause freezes a live job (the whole sandbox process tree);
-  Restart stops and starts it again. Double-clicking a row resumes it. **Share** offers a finished torrent for upload; **More ▾** has
-  open-folder, peers, remove-record and clear-finished.
-* **Settings…** has three tabs — speed limits, sharing (upload), and background
-  jobs:
+* **One primary action, everything else grouped.** The top bar has only
+  **Add torrent**, **Paste magnet** and **Menu** (scan folder, watch folder,
+  quarantine, help, settings). The selected job gets one contextual button
+  (Resume / Pause / Stop / Open folder) plus **Actions ▾**, which groups the
+  rest: restart, share, open, scan, verify, report, log, peers, quarantine,
+  pause/resume all, delete and clear. Resume continues paused/stopped jobs from
+  their saved pieces; duplicate records prefer the one with the most verified
+  progress. Double-clicking a row resumes it.
+* **Settings** has six tabs — speed limits, downloads/scanning, network/VPN,
+  sharing, appearance, and background jobs:
 
   ![settings window](docs/screenshots/settings.png)
 
@@ -145,7 +150,7 @@ The main window shows **downloads**, not file lists:
   `~/.config/torrentguard/settings.json` ([light theme](docs/screenshots/main-jobs-light.png)).
 * **Scans show progress and are reversible.** A scan streams
   `files done / total`, the current file and live dangerous/caution counts into
-  the job; Stop cancels it. *More ▾ → Quarantine…* lists every quarantined file
+  the job; Stop cancels it. *Menu → Quarantine* lists every quarantined file
   with the reason, and can restore (without execute permission) or delete it.
   CLI: `torrentguard quarantine <dir> [--recursive] [--restore NAME|#]
   [--restore-clean] [--delete NAME|#] [--restore-all|--delete-all]`.
@@ -167,9 +172,9 @@ The main window shows **downloads**, not file lists:
   after a clean scan. Structural findings (disguised file, symlink, setuid,
   malicious archive/PDF actions) stay dangerous. The EICAR self-test proves
   the engine/database work; if ClamAV is missing or the self-test fails, the
-  type rules apply fail-closed and the scan is amber. **More ▾ → Quarantine… →
+  type rules apply fail-closed and the scan is amber. **Menu → Quarantine →
   Restore clean** brings back files ClamAV explicitly cleared.
-  *Scan folder* / **Scan selected** run in the background and open the report.
+  *Menu → Scan folder* / **Actions ▾ → Scan selected** run in the background and open the report.
 * **Scan CPU is yours.** Settings → Downloads → *Scan threads* is 0 for
   automatic (a quarter of the cores) or an explicit count. Automatic checks the
   system load: 4 workers when idle, 2 under moderate load, and **1 when the
@@ -177,24 +182,23 @@ The main window shows **downloads**, not file lists:
   responsive. The live and final scans use the same setting.
 * **Queues, schedules and watch folders.** Settings → Downloads can cap active
   downloads (extras are queued and start automatically), start downloads only on
-  AC power or between hours (e.g. `23-7`), and use incremental scans. *More ▾ →
-  Watch folder* watches the download folder for dropped `.torrent`/`.magnet`
+  AC power or between hours (e.g. `23-7`), and use incremental scans. *Menu → Watch folder* watches the download folder for dropped `.torrent`/`.magnet`
   files. Per-download “Scan when finished” is in the file picker.
-* **Verify finished files.** *More ▾ → Verify files* re-hashes a completed
+* **Verify finished files.** *Actions ▾ → Verify files* re-hashes a completed
   torrent and reports missing/corrupt pieces with a JSON report; CLI:
   `torrentguard verify file.torrent -d DIR`. Incremental scans reuse unchanged
   files from the last scan (`scan --incremental`).
-* **Magnet dialog that fits.** The paste window opens at a usable size with the
-  **Add magnet** and **Cancel** buttons always visible. There is a
-  **Paste from clipboard** button and a right-click **Paste/Copy/Select all**
-  menu, so nobody is forced to use Ctrl+V. The link field wraps long magnets;
-  the window is resizable and remembers no odd size.
+* **Magnet modal that fits.** The paste dialog is an in-window card with
+  **Add magnet**, **Cancel** and **Paste from clipboard** always visible, plus
+  right-click **Paste/Cut/Copy/Select all**. The link field wraps long magnets;
+  the header has a close control and Escape closes the card. An in-window modal
+  avoids the Tk/X11 stacking holes seen with a separate window.
 * **Clickable notifications.** Completion/failure/scan/verify notifications
   carry an **Open folder** action; clicking the notification (or its button)
   opens the download folder. If the desktop doesn’t show notification actions,
   the app also shows an in-app banner with an **Open folder** button when a
   running job finishes while the window is open.
-* **Logs, cleanup, settings portability.** *More ▾* has view-log, delete
+* **Logs, cleanup, settings portability.** *Actions ▾* has view-log, delete
   data+record, pause all/resume all, quarantine, scan selected. Keyboard:
   `Ctrl+O` add torrent, `Ctrl+N` magnet, `Ctrl+,` settings, `F5` refresh.
   Settings → Appearance can export/import the settings JSON.
@@ -408,6 +412,39 @@ torrentguard create ~/Videos/MyFilm
 
 Exit codes: `0` ok, `1` error/refused, `2` finished but something was
 quarantined or the download was incomplete.
+
+Artifact checksums and the exact verified/unverified split are in
+[docs/RELEASE-1.0.0.md](docs/RELEASE-1.0.0.md).
+
+## Installation
+
+### SteamOS / Linux (verified)
+
+A self-extracting per-user installer and a plain tarball are built by
+`tools/make_release.sh`:
+
+```bash
+./dist/TorrentGuard-1.0.0-steamos.run
+# or extract TorrentGuard-1.0.0-steamos.tar.gz and run ./install.sh
+./dist/TorrentGuard-1.0.0-steamos.run --uninstall
+```
+
+The `.run` installs to `~/.local/opt/TorrentGuard`, writes menu/desktop
+launchers and symlinks `torrentguard`/`torrentguard-gui` into `~/.local/bin`.
+It needs Python 3.11+; the vendored ClamAV is included. Verified in a temporary
+HOME: install, `torrentguard --version`, `doctor`, installed `--selftest`,
+desktop entry (755) and uninstall. `dist/TorrentGuard-1.0.0-steamos.tar.gz` is
+the same tree for manual installation.
+
+### Windows (source installer / build kit, not a tested .exe)
+
+`dist/TorrentGuard-1.0.0-windows-source.zip` contains a per-user
+`install.ps1` and `packaging/windows/build.ps1` for PyInstaller + Inno Setup.
+It was built on Linux; **no Windows host was available to run it**. The core
+code has POSIX dependencies (process groups/signals, `/proc` networking,
+bubblewrap, `notify-send`, vendored Linux ClamAV), so Windows remains
+unsupported until those layers are ported and tested. The zip installs the
+source app with Python 3.11+; see `README-WINDOWS.md` inside.
 
 ## ClamAV (included, no root needed)
 

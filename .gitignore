@@ -4,3 +4,6 @@ vendor/
 _live/
 _testdata/
 *.torrent
+
+dist/
+.build-venv/

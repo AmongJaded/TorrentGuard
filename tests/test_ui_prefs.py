@@ -63,6 +63,18 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(loaded.max_download_kbps, 0.0)
         self.assertEqual(loaded.theme, "daylight")
 
+    def test_contextual_action_labels(self):
+        from torrentguard.appstate import context_action
+        self.assertEqual(context_action(None), ("No selection", ""))
+        self.assertEqual(context_action({"status": "running",
+                                         "kind": "download"}), ("Pause", "pause"))
+        self.assertEqual(context_action({"status": "running",
+                                         "kind": "seed"}), ("Stop", "stop"))
+        self.assertEqual(context_action({"status": "done"}), ("Open folder",
+                                                             "open_folder"))
+        for status in ("paused", "stopped", "error", "queued"):
+            self.assertEqual(context_action({"status": status})[0], "Resume")
+
     def test_settings_export_import(self):
         state = AppState(Settings(theme="nord", max_download_kbps=10))
         self.assertTrue(state.save_settings())

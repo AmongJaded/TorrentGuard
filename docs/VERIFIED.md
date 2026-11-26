@@ -567,7 +567,7 @@ The GUI had Stop but no way back, and the user's three downloads were all
 * `jobs.stop` also signals the tree now (it previously left sandbox children
   behind), and resumes paused jobs before terminating them.
 * GUI: Resume (accent, double-click too), Pause, Restart, Stop, Share and a
-  `More ▾` menu (folder/peers/remove/clear); the row shows `paused` in amber and
+  `Actions ▾` menu (folder/peers/remove/clear); the row shows `paused` in amber and
   the details panel explains how to continue.
 * Tests (`tests/test_job_control.py`): pause freezes the process (`/proc` state
   `T`), pause covers the whole tree, resume continues the same pid, resume of a
@@ -701,7 +701,7 @@ verdicts, and refuse path traversal. Restore puts the file back at its recorded
 overwrite an existing file; delete removes data + sidecar. Exposed as
 `torrentguard quarantine <dir> [--recursive] [--restore NAME|#]
 [--delete NAME|#] [--restore-all|--delete-all] [--json]` and as
-*More ▾ → Quarantine…* (list, reason, restore/delete, refresh).
+*Menu → Quarantine* (list, reason, restore/delete, refresh).
 
 Tests: progress callback visits every file, list/restore/delete round-trip,
 path-traversal refusal, recursive discovery, plus a CLI scan→list→restore
@@ -835,7 +835,43 @@ byte is still scanned); a 200 GB folder takes hours; no antivirus is 100%.
   the empty-state and scan-thread settings screenshots were rendered and read
   back; `_save` persisted `scan_workers=4, scan_adaptive=False`.
 
-## 24. Incident during verification
+## 24. Control systemization, teal visual pass, stress tests and packages
+
+**Direction.** Quiet graphite instrument panel, one teal accent taken from the
+shield, one primary action per area, everything secondary in grouped menus.
+Sentence-case labels, quieter health strip, 4/8/12/16 spacing, hairline panel
+border.
+
+**Control system.** The main window went from ten visible actions to five:
+Add torrent, Paste magnet, Menu, one contextual job action, Actions. All former
+buttons (Resume/Pause/Restart/Stop/Share) and every old More item live in the
+Actions menu, grouped by job/inspect/share/bulk/cleanup. Settings, scan folder,
+watch folder, quarantine and help moved into the app Menu. The preflight
+dialog's three selection buttons became a single **Select ▾** menu; the magnet
+Toplevel became an opaque in-window modal after a real Tk/X11 stacking hole was
+reproduced (main controls showed through the window). The magnet modal also
+hides stale tooltips and binds Escape on every control.
+
+**Testing.** 275 tests pass (268 baseline + 6 stress + contextual-action test).
+Stress coverage: rapid pause/resume/restart/stop storm with process cleanup,
+malformed/JSON-list job records, 120-job queue storm, truncated torrent,
+garbage magnet and path-escape input. GUI smoke built help/settings/quarantine/
+log/peers/file-select/magnet windows successfully; `--selftest` reports 57
+widgets; main states rendered at 1280×800 and the fitted 976×708 window at
+1024×768. Context labels were verified for queued→Resume, done→Open folder,
+paused→Resume, running→Pause.
+
+**Packages.** `tools/make_release.sh` produced:
+`TorrentGuard-1.0.0-steamos.run` (166 MB, vendored ClamAV included),
+`TorrentGuard-1.0.0-steamos.tar.gz`, and
+`TorrentGuard-1.0.0-windows-source.zip`. The SteamOS `.run` was installed in a
+temporary HOME: install rc 0, installed `--version` 1.0.0, `doctor` found the
+**installed** ClamAV path (wrapper isolation fixed with `python -P`), desktop
+entry mode 755, installed `--selftest` OK, uninstall rc 0. The Windows zip is a
+source installer/build kit only; it was not run because this host is Linux and
+the code still has POSIX-only layers. No Windows `.exe` is claimed.
+
+## 25. Incident during verification
 
 While cleaning up the headless test compositor, a pattern-match killed the
 desktop session's own `kwin_wayland`/`Xwayland` instead of only the test ones.

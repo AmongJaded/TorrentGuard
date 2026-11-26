@@ -111,6 +111,23 @@ def download_totals(job: dict) -> tuple[int, int]:
     return verified, total
 
 
+def context_action(job: dict | None) -> tuple[str, str]:
+    """Label and action for the single primary job button.
+
+    Everything else lives in the Actions menu; this keeps the main window from
+    presenting one button per operation.
+    """
+    if not job:
+        return "No selection", ""
+    status = job.get("status", "")
+    kind = job.get("kind", "download")
+    if status == "running":
+        return ("Stop", "stop") if kind == "seed" else ("Pause", "pause")
+    if status == "done":
+        return "Open folder", "open_folder"
+    return "Resume", "resume"
+
+
 def human(n: float) -> str:
     for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
         if abs(n) < 1024 or unit == "TiB":

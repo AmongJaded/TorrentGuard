@@ -22,8 +22,8 @@ import sys
 import time
 from typing import Iterable
 
-from . import (guard, magnet, metainfo, mktorrent, netshield, signatures,
-               storage, upload_user, watch as watch_mod)
+from . import (__version__, guard, magnet, metainfo, mktorrent, netshield,
+               signatures, storage, upload_user, watch as watch_mod)
 from .engine import Engine, EngineConfig, EngineError, make_peer_id
 from .metainfo import MetaInfo, TorrentError
 from .signatures import Risk
@@ -1133,6 +1133,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog=PROG,
         description="TorrentGuard — download-only torrent client with a "
                     "malware firewall, no listening port and no upload.")
+    parser.add_argument("--version", action="version",
+                        version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_info = sub.add_parser("info", help="inspect a .torrent before downloading")
