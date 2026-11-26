@@ -874,6 +874,14 @@ strip is a deliberate "Live speed / waiting for samples" telemetry area. The
 empty state hides the table header/scrollbar entirely. These changes are presentation-only: 275 tests still pass, GUI smoke
 builds all dialogs, and `--selftest` reports 86 widgets.
 
+**Themes.** Added **Linen**, a warm paper surface with deep forest ink, muted
+brass warnings and no cold blue; it is the new default for fresh settings and
+is now active on this machine. Appearance no longer relies on a bare
+dropdown: five clickable swatches preview each palette (surface, secondary,
+accent) and apply immediately. Dark themes remain selectable. Theme tests pass
+for every palette; GUI self-test grew to 87 widgets and the settings dialog to
+112.
+
 **Packages.** `tools/make_release.sh` produced:
 `TorrentGuard-1.0.0-steamos.run` (166 MB, vendored ClamAV included),
 `TorrentGuard-1.0.0-steamos.tar.gz`, and

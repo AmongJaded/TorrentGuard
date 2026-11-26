@@ -148,9 +148,12 @@ The same layout at 1024×768 is in
 * **A calm telemetry hierarchy.** Live speed is the focal figure, with peers,
   downloaded and ETA quieter beside it. Health is a dot+label strip and job
   state is a dot+label, not another button. Empty states hide table chrome.
-* **Themes.** Settings → Appearance offers Midnight, Graphite, Nord and
-  Daylight; the choice applies instantly and is remembered in
-  `~/.config/torrentguard/settings.json` ([light theme](docs/screenshots/main-jobs-light.png)).
+* **Themes.** Settings → Appearance now shows clickable palette swatches for
+  **Linen (warm default)**, Midnight, Graphite, Nord and Daylight; the choice
+  applies instantly and is remembered in
+  `~/.config/torrentguard/settings.json`.
+
+  ![appearance and theme swatches](docs/screenshots/appearance.png)
 * **Scans show progress and are reversible.** A scan streams
   `files done / total`, the current file and live dangerous/caution counts into
   the job; Stop cancels it. *Menu → Quarantine* lists every quarantined file

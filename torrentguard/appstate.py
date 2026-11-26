@@ -59,7 +59,7 @@ class Settings:
     vpn_iface: str | None = None
     require_vpn: bool = False
     magnet_timeout: float = 40.0
-    theme: str = "midnight"
+    theme: str = "linen"
     window_geometry: str = ""
     magnet_peer_hints: list[tuple[str, int]] = field(default_factory=list)
 

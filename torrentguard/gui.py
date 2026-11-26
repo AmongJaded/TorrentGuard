@@ -17,7 +17,7 @@ from tkinter import filedialog, messagebox, ttk
 from . import __version__, guard, netshield
 from .appstate import (AppState, Phase, Settings, context_action,
                        download_totals, human, human_time)
-from .theme import LABELS as THEME_LABELS
+from .theme import LABELS as THEME_LABELS, PALETTES
 from .theme import name_of, palette
 from .ui_layout import (center_geometry, clamp_geometry, dialog_geometry,
                         fit_window)
@@ -379,6 +379,17 @@ class TorrentGuardGUI:
         self.tree_scroll = scroll
         scroll.pack(side="right", fill="y")
         self.empty_state = tk.Frame(wrap, bg=PANEL)
+        self._empty_icon = None
+        try:
+            empty_path = os.path.join(os.path.dirname(os.path.dirname(
+                os.path.abspath(__file__))), "assets", "icon-256.png")
+            if os.path.isfile(empty_path):
+                self._empty_icon = tk.PhotoImage(file=empty_path).subsample(
+                    3, 3)
+                tk.Label(self.empty_state, image=self._empty_icon,
+                         bg=PANEL).pack(pady=(0, 8))
+        except tk.TclError:
+            self._empty_icon = None
         tk.Label(self.empty_state, text="No downloads yet",
                  bg=PANEL, fg=FG,
                  font=(UI_FONT, 15, "bold")).pack()
@@ -664,6 +675,7 @@ class TorrentGuardGUI:
                 shown = ("sharing" if job.get("kind") == "seed"
                          and status == "running" else
                          "complete" if status == "done" else status)
+                shown = "● " + shown
                 self.tree.insert(
                     "", "end", iid=job["id"],
                     tags=(tag, "odd") if index % 2 else (tag,),
@@ -2230,21 +2242,57 @@ class SettingsWindow(tk.Toplevel):
                                                    padx=10)
         self.theme_note = ttk.Label(tab, text="", style="PanelMuted.TLabel")
         self.theme_note.grid(row=3, column=0, columnspan=2, sticky="w",
-                             pady=(14, 0))
-        ttk.Label(tab, text="The app icon and header art were generated with the "
-                            "local Short Studio image model.",
+                             pady=(10, 0))
+
+        tiles = ttk.Frame(tab, style="Panel.TFrame")
+        tiles.grid(row=4, column=0, columnspan=2, sticky="w", pady=(14, 0))
+        current_key = self.state.settings.theme
+        for index, (key, colours) in enumerate(PALETTES.items()):
+            selected = key == current_key
+            card = tk.Frame(tiles, bg=colours["panel"],
+                            highlightthickness=2,
+                            highlightbackground=(colours["accent"] if selected
+                                                 else colours["border"]),
+                            cursor="hand2")
+            card.pack(side="left", padx=(0, 8))
+            swatch = tk.Frame(card, bg=colours["bg"], width=112, height=30)
+            swatch.pack(fill="x")
+            swatch.pack_propagate(False)
+            tk.Frame(swatch, bg=colours["bg"], height=10).pack(fill="x")
+            tk.Frame(swatch, bg=colours["panel_alt"],
+                     height=10).pack(fill="x")
+            tk.Frame(swatch, bg=colours["accent"],
+                     height=10).pack(fill="x")
+            name = THEME_LABELS[key].split(" (")[0]
+            tk.Label(card, text=name, bg=colours["panel"],
+                     fg=colours["fg"], font=(UI_FONT, 9, "bold"),
+                     cursor="hand2").pack(fill="x", padx=8, pady=(5, 6))
+            label = THEME_LABELS[key]
+            for widget in (card, swatch, *swatch.winfo_children(),
+                           *[w for w in card.winfo_children()
+                             if isinstance(w, tk.Label)]):
+                widget.bind("<Button-1>",
+                            lambda _e, l=label: self._pick_theme(l))
+            ToolTip(card, f"Apply {label}")
+
+        ttk.Label(tab, text="Linen is the warm day theme; Midnight and Graphite "
+                            "are the night options. Themes apply immediately.",
                   style="PanelMuted.TLabel", wraplength=640).grid(
-            row=4, column=0, columnspan=2, sticky="w", pady=(18, 0))
+            row=5, column=0, columnspan=2, sticky="w", pady=(12, 0))
         ttk.Button(tab, text="Export settings…",
-                   command=self._export_settings).grid(row=5, column=0,
-                                                       sticky="w", pady=(14, 0))
+                   command=self._export_settings).grid(row=6, column=0,
+                                                       sticky="w", pady=(12, 0))
         ttk.Button(tab, text="Import settings…",
-                   command=self._import_settings).grid(row=5, column=1,
-                                                       sticky="w", pady=(14, 0),
+                   command=self._import_settings).grid(row=6, column=1,
+                                                       sticky="w", pady=(12, 0),
                                                        padx=8)
         self.status_label = ttk.Label(tab, text="", style="PanelMuted.TLabel")
-        self.status_label.grid(row=6, column=0, columnspan=2, sticky="w",
-                               pady=(10, 0))
+        self.status_label.grid(row=7, column=0, columnspan=2, sticky="w",
+                               pady=(8, 0))
+
+    def _pick_theme(self, label: str) -> None:
+        self.theme_var.set(label)
+        self._apply_theme()
 
     def _export_settings(self) -> None:
         path = filedialog.asksaveasfilename(

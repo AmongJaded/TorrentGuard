@@ -4,11 +4,11 @@ from __future__ import annotations
 
 PALETTES: dict[str, dict[str, str]] = {
     "midnight": {
-        "bg": "#0c0f14", "panel": "#121820", "panel_alt": "#19222d",
-        "header": "#0a0e13", "fg": "#e6ebf2", "muted": "#8b95a6",
-        "ok": "#62d6a4", "warn": "#e5b567", "bad": "#e06c75",
-        "accent": "#4fd1c5", "accent_fg": "#06211d",
-        "border": "#202a36", "selection": "#173a36", "field": "#0a0e13",
+        "bg": "#0b100e", "panel": "#121915", "panel_alt": "#18231e",
+        "header": "#090d0b", "fg": "#edf2ed", "muted": "#8e9c95",
+        "ok": "#79d6a3", "warn": "#e3b873", "bad": "#e17a83",
+        "accent": "#5be0bd", "accent_fg": "#05211a",
+        "border": "#223029", "selection": "#143a31", "field": "#090d0b",
     },
     "graphite": {
         "bg": "#111214", "panel": "#191b1e", "panel_alt": "#22252a",
@@ -25,21 +25,29 @@ PALETTES: dict[str, dict[str, str]] = {
         "border": "#4a5568", "selection": "#3d5955", "field": "#282e38",
     },
     "daylight": {
-        "bg": "#edf0f4", "panel": "#ffffff", "panel_alt": "#e6ebf1",
-        "header": "#e2e8ef", "fg": "#171c24", "muted": "#647083",
-        "ok": "#247a55", "warn": "#996300", "bad": "#b83b45",
+        "bg": "#f1f5f2", "panel": "#ffffff", "panel_alt": "#e8efea",
+        "header": "#e5ece7", "fg": "#16211b", "muted": "#62726a",
+        "ok": "#247b57", "warn": "#946300", "bad": "#b33b48",
         "accent": "#0f766e", "accent_fg": "#ffffff",
-        "border": "#d2dbe4", "selection": "#d6ebe7", "field": "#f7f9fb",
+        "border": "#d3ded7", "selection": "#d6efe7", "field": "#f8fbf9",
+    },
+    "linen": {
+        "bg": "#f2eee5", "panel": "#fbf9f3", "panel_alt": "#e9e3d6",
+        "header": "#ebe5d8", "fg": "#1d251f", "muted": "#6d7469",
+        "ok": "#2d7954", "warn": "#9a6418", "bad": "#b3454e",
+        "accent": "#1f6f5a", "accent_fg": "#fbf9f3",
+        "border": "#d8d0c1", "selection": "#dce8de", "field": "#fffdf7",
     },
 }
 
-DEFAULT_THEME = "midnight"
+DEFAULT_THEME = "linen"
 
 LABELS = {
     "midnight": "Midnight (dark)",
     "graphite": "Graphite (dark)",
     "nord": "Nord (blue-grey)",
-    "daylight": "Daylight (light)",
+    "daylight": "Daylight (cool light)",
+    "linen": "Linen (warm light)",
 }
 
 
