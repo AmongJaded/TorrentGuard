@@ -102,6 +102,8 @@ class TorrentGuardGUI:
         self.root.bind("<Control-n>", lambda _e: self._paste_magnet())
         self.root.bind("<Control-comma>", lambda _e: self._open_settings())
         self.root.bind("<F5>", lambda _e: self._refresh_jobs())
+        for sequence in ("<Button-4>", "<Button-5>", "<MouseWheel>"):
+            self.root.bind(sequence, self._main_wheel, add="+")
         self.state.log("ready — add a .torrent or paste a magnet link")
         self.root.after(600, self._tick)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -549,6 +551,20 @@ class TorrentGuardGUI:
         return frame, value
 
     # -- responsive width / log height -----------------------------------
+    def _main_wheel(self, event) -> str | None:
+        widget = event.widget
+        for inner in (self.tree, self.log_text):
+            if widget is inner:
+                return None
+        if getattr(event, "num", None) == 4:
+            amount = -1
+        elif getattr(event, "num", None) == 5:
+            amount = 1
+        else:
+            amount = -1 if getattr(event, "delta", 0) > 0 else 1
+        self._main_canvas.yview_scroll(amount, "units")
+        return "break"
+
     def _on_canvas_configure(self, event) -> None:
         # Fill the window when it is taller than the content; otherwise use
         # the content height so the scrollbar can reach everything.
