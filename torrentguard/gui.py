@@ -260,11 +260,24 @@ class TorrentGuardGUI:
         self.root.configure(bg=BG)
         self._apply_styles()
 
-        workspace = ttk.Frame(self.root)
-        workspace.pack(fill="both", expand=True)
-        self.workspace = workspace
-        outer = ttk.Frame(workspace, padding=(14, 10))
-        outer.pack(fill="both", expand=True)
+        host = ttk.Frame(self.root)
+        host.pack(fill="both", expand=True)
+        canvas = tk.Canvas(host, bg=BG, highlightthickness=0,
+                           borderwidth=0)
+        scroll = tk.Scrollbar(host, orient="vertical", width=14,
+                              command=canvas.yview, bg=BORDER,
+                              troughcolor=PANEL_ALT, activebackground=ACCENT,
+                              highlightthickness=0, bd=0)
+        canvas.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        outer = ttk.Frame(canvas, padding=(14, 10))
+        window = canvas.create_window((0, 0), window=outer, anchor="nw")
+        outer.bind("<Configure>", self._on_outer_configure)
+        canvas.bind("<Configure>", self._on_canvas_configure)
+        self._main_canvas = canvas
+        self._main_scroll = scroll
+        self._main_window = window
         self.outer = outer
         self._build_header(outer)
 
@@ -504,7 +517,13 @@ class TorrentGuardGUI:
     def _refresh_header(self) -> None:
         path = os.path.expanduser(self.state.settings.download_dir)
         shown = path.replace(os.path.expanduser("~"), "~", 1)
-        if len(shown) > 42:
+        try:
+            narrow = self.root.winfo_width() < 1000
+        except tk.TclError:
+            narrow = False
+        if narrow:
+            shown = "…/" + os.path.basename(shown)
+        elif len(shown) > 42:
             shown = "…" + shown[-41:]
         try:
             if self.save_path_label.cget("text") != shown:
@@ -524,9 +543,37 @@ class TorrentGuardGUI:
         return frame, value
 
     # -- responsive width / log height -----------------------------------
+    def _on_canvas_configure(self, event) -> None:
+        self._main_canvas.itemconfigure(self._main_window,
+                                        width=max(1, event.width))
+
+    def _on_outer_configure(self, _event=None) -> None:
+        canvas = self._main_canvas
+        try:
+            box = canvas.bbox("all")
+            if box is None:
+                return
+            canvas.configure(scrollregion=box)
+            # Keep the scrollbar available: at compact sizes the lower
+            # details/log are off-screen and must remain reachable.
+        except tk.TclError:
+            pass
+
+    def _layout_badges(self) -> None:
+        if not self._badge_labels:
+            return
+        try:
+            columns = 7 if self.root.winfo_width() >= 1180 else 4
+        except tk.TclError:
+            columns = 4
+        for index, (frame, _dot, _word) in enumerate(self._badge_labels):
+            frame.grid(row=index // columns, column=index % columns,
+                       sticky="w", padx=(0, 14), pady=(0, 2))
+
     def _on_configure(self, event) -> None:
         if event.widget is not self.root:
             return
+        self._layout_badges()
         height = self.root.winfo_height()
         lines = 3 if height >= 780 else 2 if height >= 700 else 1
         if int(self.log_text.cget("height")) != lines:
@@ -663,7 +710,6 @@ class TorrentGuardGUI:
             self._badge_tooltips = []
             for index, (_text, _state) in enumerate(badges):
                 frame = tk.Frame(self.badges, bg=self.badges.cget("bg"))
-                frame.pack(side="left", padx=(0, 16))
                 dot = tk.Label(frame, text="●", font=(UI_FONT, 8),
                                bg=self.badges.cget("bg"), fg=OK)
                 dot.pack(side="left")
@@ -678,6 +724,7 @@ class TorrentGuardGUI:
                         widget.configure(cursor="hand2")
                         widget.bind("<Button-1>",
                                     lambda _e: self._open_vpn_settings())
+        self._layout_badges()
         for (frame, dot, word), (text, state) in zip(self._badge_labels,
                                                      badges):
             colour = (OK, WARN, BAD)[state]
@@ -729,7 +776,7 @@ class TorrentGuardGUI:
                        "done" if status == "done" else "stopped")
                 shown = ("sharing" if job.get("kind") == "seed"
                          and status == "running" else
-                         "complete" if status == "done" else status)
+                         "done" if status == "done" else status)
                 shown = "● " + shown
                 self.tree.insert(
                     "", "end", iid=job["id"],
@@ -1468,9 +1515,10 @@ class VpnWindow(tk.Toplevel):
         body.pack(fill="both", expand=True)
         canvas = tk.Canvas(body, bg=PANEL, highlightthickness=0,
                            borderwidth=0)
-        scroll = ttk.Scrollbar(body, orient="vertical",
-                               command=canvas.yview,
-                               style="Vertical.TScrollbar")
+        scroll = tk.Scrollbar(body, orient="vertical", width=12,
+                              command=canvas.yview, bg=BORDER,
+                              troughcolor=PANEL_ALT, activebackground=ACCENT,
+                              highlightthickness=0, bd=0)
         canvas.configure(yscrollcommand=scroll.set)
         canvas.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
@@ -1488,7 +1536,7 @@ class VpnWindow(tk.Toplevel):
         ttk.Label(panel,
                   text="TorrentGuard binds outbound traffic to the VPN "
                        "interface; it does not log in to a VPN provider.",
-                  style="PanelMuted.TLabel", wraplength=760,
+                  style="PanelMuted.TLabel", wraplength=560,
                   justify="left").pack(anchor="w", pady=(4, 12))
 
         row = ttk.Frame(panel, style="Panel.TFrame")
@@ -1502,10 +1550,10 @@ class VpnWindow(tk.Toplevel):
         ttk.Button(row, text="Refresh", command=self._refresh).pack(
             side="left")
         self.status = ttk.Label(panel, text="", style="PanelMuted.TLabel",
-                                wraplength=760, justify="left")
+                                wraplength=560, justify="left")
         self.status.pack(anchor="w", pady=(8, 0))
         self.mesh_status = ttk.Label(
-            panel, text="", style="PanelMuted.TLabel", wraplength=760,
+            panel, text="", style="PanelMuted.TLabel", wraplength=560,
             justify="left")
         self.mesh_status.pack(anchor="w", pady=(4, 0))
 
@@ -1518,7 +1566,7 @@ class VpnWindow(tk.Toplevel):
         ttk.Label(panel,
                   text="Empty interface means no VPN binding. A configured "
                        "interface that is down fails closed.",
-                  style="PanelMuted.TLabel", wraplength=760).pack(
+                  style="PanelMuted.TLabel", wraplength=560).pack(
             anchor="w", pady=(4, 12))
 
         ttk.Label(panel, text="NordVPN on SteamOS", style="Panel.TLabel",
@@ -1539,13 +1587,13 @@ class VpnWindow(tk.Toplevel):
             "using Nord's app), tick the fail-closed box, and Save."
         )
         ttk.Label(panel, text=nord, style="PanelMuted.TLabel",
-                  wraplength=760, justify="left").pack(anchor="w",
+                  wraplength=560, justify="left").pack(anchor="w",
                                                        pady=(4, 0))
         ttk.Label(panel,
                   text="If the VPN section is missing, open Network Settings "
                        "and install/import the OpenVPN plugin first. "
                        "TorrentGuard never stores your Nord credentials.",
-                  style="PanelMuted.TLabel", wraplength=760,
+                  style="PanelMuted.TLabel", wraplength=560,
                   justify="left").pack(anchor="w", pady=(8, 12))
         self._refresh()
 
@@ -1675,7 +1723,7 @@ class FileSelectDialog(tk.Toplevel):
         self.title("Choose files to download")
         self.configure(bg=BG)
         self.geometry(_dialog_geometry(parent, 980, 620))
-        self.minsize(720, 420)
+        self.minsize(860, 560)
         self.transient(parent)
         self.grab_set()
 
@@ -1834,8 +1882,8 @@ class PeersDialog(tk.Toplevel):
         super().__init__(parent)
         self.title(f"Peers — {job.get('label', '')}")
         self.configure(bg=BG)
-        self.geometry(_dialog_geometry(parent, 620, 420))
-        self.minsize(520, 300)
+        self.geometry(_dialog_geometry(parent, 760, 420))
+        self.minsize(700, 360)
         peers = (job.get("peers_detail") or []
                  if job.get("status") == "running" else [])
         ttk.Label(self, text=(f"{len(peers)} peer(s) connected"
@@ -2023,8 +2071,8 @@ class QuarantineDialog(tk.Toplevel):
         self.entries = []
         self.title("Quarantine")
         self.configure(bg=BG)
-        self.geometry(_dialog_geometry(parent, 880, 540))
-        self.minsize(640, 360)
+        self.geometry(_dialog_geometry(parent, 920, 540))
+        self.minsize(840, 500)
         self.transient(parent)
 
         head = ttk.Frame(self, style="Panel.TFrame", padding=12)
@@ -2171,8 +2219,8 @@ class SettingsWindow(tk.Toplevel):
         self.app = app
         self.title("TorrentGuard — settings")
         self.configure(bg=BG)
-        self.geometry(_dialog_geometry(parent, 840, 640))
-        self.minsize(660, 430)
+        self.geometry(_dialog_geometry(parent, 900, 700))
+        self.minsize(660, 620)
         nb = ttk.Notebook(self)
         self.nb = nb
         nb.pack(fill="both", expand=True, padx=12, pady=12)

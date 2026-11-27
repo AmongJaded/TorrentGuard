@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Window sizing pass: the main window scrolls at compact heights, health badges wrap, and the VPN, Settings/Appearance, file picker, Peers and Quarantine dialogs have minimum sizes that keep their controls and footers visible.
+
 - Clicking the VPN health item opens a focused VPN configuration window with
   interface detection, fail-closed binding, a KDE Network Settings shortcut and
   NordVPN-on-SteamOS manual OpenVPN instructions. Tailscale/mesh interfaces are
