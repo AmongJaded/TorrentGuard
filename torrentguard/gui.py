@@ -397,6 +397,11 @@ class TorrentGuardGUI:
         scroll = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview,
                            style="Vertical.TScrollbar")
         self.tree.configure(yscrollcommand=scroll.set)
+        xscroll = ttk.Scrollbar(wrap, orient="horizontal",
+                                command=self.tree.xview,
+                                style="Horizontal.TScrollbar")
+        self.tree.configure(xscrollcommand=xscroll.set)
+        xscroll.pack(side="bottom", fill="x")
         self.tree.pack(side="left", fill="both", expand=True)
         self.tree_scroll = scroll
         scroll.pack(side="right", fill="y")
@@ -1526,10 +1531,11 @@ class VpnWindow(tk.Toplevel):
         window = canvas.create_window((0, 0), window=panel, anchor="nw")
         panel.bind("<Configure>", lambda _e: canvas.configure(
             scrollregion=canvas.bbox("all")))
-        canvas.bind("<Configure>", lambda event: canvas.itemconfigure(
-            window, width=max(1, event.width)))
+        canvas.bind("<Configure>", self._on_vpn_body_configure)
         self._canvas = canvas
         self._scroll = scroll
+        self._vpn_panel = panel
+        self._vpn_window = window
 
         ttk.Label(panel, text="VPN configuration", style="Panel.TLabel",
                   font=(UI_FONT, 15, "bold")).pack(anchor="w")
@@ -1545,7 +1551,7 @@ class VpnWindow(tk.Toplevel):
             side="left")
         self.iface_var = tk.StringVar(value=state.settings.vpn_iface or "")
         self.combo = ttk.Combobox(row, textvariable=self.iface_var,
-                                  width=24)
+                                  width=18)
         self.combo.pack(side="left", padx=8)
         ttk.Button(row, text="Refresh", command=self._refresh).pack(
             side="left")
@@ -1596,6 +1602,20 @@ class VpnWindow(tk.Toplevel):
                   style="PanelMuted.TLabel", wraplength=560,
                   justify="left").pack(anchor="w", pady=(8, 12))
         self._refresh()
+
+    def _on_vpn_body_configure(self, event) -> None:
+        self._canvas.itemconfigure(self._vpn_window,
+                                   width=max(1, event.width))
+        wrap = max(360, event.width - 40)
+        for widget in self._vpn_panel.winfo_children():
+            if not isinstance(widget, ttk.Label):
+                continue
+            try:
+                current = int(float(widget.cget("wraplength")))
+            except (tk.TclError, ValueError):
+                continue
+            if current > 0:
+                widget.configure(wraplength=wrap)
 
     def _refresh(self) -> None:
         try:
@@ -1723,7 +1743,7 @@ class FileSelectDialog(tk.Toplevel):
         self.title("Choose files to download")
         self.configure(bg=BG)
         self.geometry(_dialog_geometry(parent, 980, 620))
-        self.minsize(860, 560)
+        self.minsize(980, 560)
         self.transient(parent)
         self.grab_set()
 
@@ -1746,7 +1766,8 @@ class FileSelectDialog(tk.Toplevel):
                            f"{counts['safe']} safe · {counts['caution']} caution "
                            f"· {counts['danger']} blocked by type — executable/"
                            f"script files start unticked",
-                      style="PanelMuted.TLabel").pack(anchor="w", pady=(3, 0))
+                      style="PanelMuted.TLabel", wraplength=760,
+                      justify="left").pack(anchor="w", pady=(3, 0))
         ttk.Separator(self).pack(fill="x")
 
         table = ttk.Frame(self, style="Panel.TFrame", padding=(12, 8))
@@ -1784,6 +1805,11 @@ class FileSelectDialog(tk.Toplevel):
         self.tree.pack(side="left", fill="both", expand=True)
         self.tree_scroll = scroll
         scroll.pack(side="right", fill="y")
+        xscroll = ttk.Scrollbar(wrap, orient="horizontal",
+                                command=self.tree.xview,
+                                style="Horizontal.TScrollbar")
+        self.tree.configure(xscrollcommand=xscroll.set)
+        xscroll.pack(side="bottom", fill="x")
         self.tree.tag_configure("danger", foreground=BAD)
         self.tree.tag_configure("caution", foreground=WARN)
         self.tree.tag_configure("safe", foreground=FG)
@@ -1806,6 +1832,10 @@ class FileSelectDialog(tk.Toplevel):
             side="right", padx=8)
         self.note = ttk.Label(foot, text="", style="PanelMuted.TLabel")
         self.note.pack(side="left")
+        foot.pack_forget()
+        scanrow.pack_forget()
+        foot.pack(side="bottom", fill="x", before=table)
+        scanrow.pack(side="bottom", fill="x", before=table)
         self._fill()
 
     def _fill(self) -> None:
@@ -1909,6 +1939,10 @@ class PeersDialog(tk.Toplevel):
                 f"{peer.get('idle', 0):g}s",
                 "yes" if peer.get("choked") else "no",
                 peer.get("pending", 0)))
+        xscroll = ttk.Scrollbar(wrap, orient="horizontal", command=tree.xview,
+                                style="Horizontal.TScrollbar")
+        tree.configure(xscrollcommand=xscroll.set)
+        xscroll.pack(side="bottom", fill="x")
         tree.pack(fill="both", expand=True)
 
 
@@ -2071,8 +2105,8 @@ class QuarantineDialog(tk.Toplevel):
         self.entries = []
         self.title("Quarantine")
         self.configure(bg=BG)
-        self.geometry(_dialog_geometry(parent, 920, 540))
-        self.minsize(840, 500)
+        self.geometry(_dialog_geometry(parent, 1000, 560))
+        self.minsize(960, 520)
         self.transient(parent)
 
         head = ttk.Frame(self, style="Panel.TFrame", padding=12)
@@ -2100,6 +2134,11 @@ class QuarantineDialog(tk.Toplevel):
         self.tree.pack(side="left", fill="both", expand=True)
         self.tree_scroll = scroll
         scroll.pack(side="right", fill="y")
+        xscroll = ttk.Scrollbar(wrap, orient="horizontal",
+                                command=self.tree.xview,
+                                style="Horizontal.TScrollbar")
+        self.tree.configure(xscrollcommand=xscroll.set)
+        xscroll.pack(side="bottom", fill="x")
         self.tree.tag_configure("danger", foreground=BAD)
         self.tree.tag_configure("caution", foreground=WARN)
         self.tree.tag_configure("gone", foreground=MUTED)
@@ -2534,8 +2573,30 @@ class SettingsWindow(tk.Toplevel):
 
     # appearance ---------------------------------------------------------
     def _build_appearance(self, nb: ttk.Notebook) -> None:
-        tab = ttk.Frame(nb, style="Panel.TFrame", padding=16)
-        nb.add(tab, text="Appearance")
+        host = ttk.Frame(nb, style="Panel.TFrame")
+        nb.add(host, text="Appearance")
+        canvas = tk.Canvas(host, bg=PANEL, highlightthickness=0,
+                           borderwidth=0)
+        scroll = tk.Scrollbar(host, orient="vertical", width=12,
+                              command=canvas.yview, bg=BORDER,
+                              troughcolor=PANEL_ALT, activebackground=ACCENT,
+                              highlightthickness=0, bd=0)
+        canvas.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        tab = ttk.Frame(canvas, style="Panel.TFrame", padding=16)
+        window = canvas.create_window((0, 0), window=tab, anchor="nw")
+
+        def _body(_event=None):
+            box = canvas.bbox("all")
+            if box:
+                canvas.configure(scrollregion=box)
+
+        def _width(event):
+            canvas.itemconfigure(window, width=max(1, event.width))
+
+        tab.bind("<Configure>", _body)
+        canvas.bind("<Configure>", _width)
         ttk.Label(tab, text="Theme", style="Panel.TLabel",
                   font=(UI_FONT, 12, "bold")).grid(row=0, column=0,
                                                          sticky="w")
