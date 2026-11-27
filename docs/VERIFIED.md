@@ -892,10 +892,10 @@ Cyber, Ultraviolet, Acid, Solar, Candy and Cobalt, for twenty palettes total. Ap
 backdrop or skin code remains in the GUI.
 
 **Packages.** `tools/make_release.sh` produced:
-`TorrentGuard-1.0.0-steamos.run` (166 MB, vendored ClamAV included),
-`TorrentGuard-1.0.0-steamos.tar.gz`, and
-`TorrentGuard-1.0.0-windows-source.zip`. The SteamOS `.run` was installed in a
-temporary HOME: install rc 0, installed `--version` 1.0.0, `doctor` found the
+`TorrentGuard-0.1.0-steamos.run` (166 MB, vendored ClamAV included),
+`TorrentGuard-0.1.0-steamos.tar.gz`, and
+`TorrentGuard-0.1.0-windows-source.zip`. The SteamOS `.run` was installed in a
+temporary HOME: install rc 0, installed `--version` 0.1.0, `doctor` found the
 **installed** ClamAV path (wrapper isolation fixed with `python -P`), desktop
 entry mode 755, installed `--selftest` OK, uninstall rc 0. The Windows zip is a
 source installer/build kit only; it was not run because this host is Linux and

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 — 2026-11-28
 
 - Added AppImage, Flatpak and portable Windows build recipes and artifacts.
   AppImage and Flatpak bundle their own Python/Tk and ClamAV runtime libraries;

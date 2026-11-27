@@ -16,7 +16,7 @@ WPY="$STAGE/wpy"; mkdir -p "$WPY"; (cd "$WPY" && 7z x -y "$CACHE" >/dev/null)
 mv "$WPY"/WPy64-* "$STAGE/TorrentGuard/python"
 mkdir -p "$STAGE/TorrentGuard/app"
 cp -a "$ROOT/TorrentGuard.py" "$ROOT/torrentguard" "$ROOT/assets" \
-      "$ROOT/README.md" "$STAGE/TorrentGuard/app/"
+      "$ROOT/README.md" "$ROOT/LICENSE" "$STAGE/TorrentGuard/app/"
 find "$STAGE/TorrentGuard/app" -name __pycache__ -type d -prune -exec rm -rf {} + || true
 find "$STAGE/TorrentGuard/app" -name '*.pyc' -delete || true
 cat > "$STAGE/TorrentGuard/run-torrentguard.cmd" <<'RUN'

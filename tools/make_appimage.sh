@@ -9,7 +9,7 @@ APPDIR="$STAGE/TorrentGuard.AppDir"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$APPDIR/opt/torrentguard"
 cp -a "$ROOT/TorrentGuard.py" "$ROOT/torrentguard" "$ROOT/assets" \
       "$ROOT/bin" "$ROOT/tools" "$ROOT/install.sh" "$ROOT/README.md" \
-      "$ROOT/docs" "$APPDIR/opt/torrentguard/"
+      "$ROOT/LICENSE" "$ROOT/docs" "$APPDIR/opt/torrentguard/"
 if [[ -d "$ROOT/vendor/clamav" ]]; then
     mkdir -p "$APPDIR/opt/torrentguard/vendor"
     cp -a "$ROOT/vendor/clamav" "$APPDIR/opt/torrentguard/vendor/"

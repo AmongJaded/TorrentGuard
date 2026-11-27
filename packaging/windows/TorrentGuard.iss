@@ -1,7 +1,7 @@
 ; Inno Setup script for a standalone Windows build produced by build.ps1.
 ; Build on Windows only:  ISCC.exe packaging\windows\TorrentGuard.iss
 #define MyAppName "TorrentGuard"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "0.1.0"
 #define MyAppPublisher "TorrentGuard"
 #define MyAppExeName "TorrentGuard.exe"
 

@@ -26,7 +26,7 @@ copy_app() {
     local dest="$1"
     mkdir -p "$dest"
     for item in TorrentGuard.py torrentguard bin assets tools install.sh \
-                TorrentGuard.desktop.in README.md docs/VERIFIED.md; do
+                TorrentGuard.desktop.in README.md LICENSE docs/VERIFIED.md; do
         cp -a "$ROOT/$item" "$dest/"
     done
     if [[ -d "$ROOT/vendor/clamav" ]]; then

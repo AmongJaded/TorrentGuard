@@ -427,7 +427,7 @@ Exit codes: `0` ok, `1` error/refused, `2` finished but something was
 quarantined or the download was incomplete.
 
 Artifact checksums and the exact verified/unverified split are in
-[docs/RELEASE-1.0.0.md](docs/RELEASE-1.0.0.md).
+[docs/RELEASE-0.1.0.md](docs/RELEASE-0.1.0.md).
 
 ## Installation
 
@@ -443,23 +443,23 @@ A self-extracting per-user installer and a plain tarball are built by
 `tools/make_release.sh`:
 
 ```bash
-./dist/TorrentGuard-1.0.0-steamos.run
-# or extract TorrentGuard-1.0.0-steamos.tar.gz and run ./install.sh
-./dist/TorrentGuard-1.0.0-steamos.run --uninstall
+./dist/TorrentGuard-0.1.0-steamos.run
+# or extract TorrentGuard-0.1.0-steamos.tar.gz and run ./install.sh
+./dist/TorrentGuard-0.1.0-steamos.run --uninstall
 ```
 
 The `.run` installs to `~/.local/opt/TorrentGuard`, writes menu/desktop
 launchers and symlinks `torrentguard`/`torrentguard-gui` into `~/.local/bin`.
 It needs Python 3.11+; the vendored ClamAV is included. Verified in a temporary
 HOME: install, `torrentguard --version`, `doctor`, installed `--selftest`,
-desktop entry (755) and uninstall. `dist/TorrentGuard-1.0.0-steamos.tar.gz` is
+desktop entry (755) and uninstall. `dist/TorrentGuard-0.1.0-steamos.tar.gz` is
 the same tree for manual installation.
 
 ### AppImage
 
 ```bash
 ./tools/make_appimage.sh
-./dist/TorrentGuard-1.0.0-x86_64.AppImage --selftest
+./dist/TorrentGuard-0.1.0-x86_64.AppImage --selftest
 ```
 
 Built with a bundled Python 3.14/Tk runtime and the vendored ClamAV. Verified
@@ -471,7 +471,7 @@ detached download job that re-enters the AppImage through
 
 ```bash
 ./tools/make_flatpak.sh
-flatpak install --user dist/TorrentGuard-1.0.0-x86_64.flatpak
+flatpak install --user dist/TorrentGuard-0.1.0-x86_64.flatpak
 flatpak run org.torrentguard.TorrentGuard
 ```
 
@@ -483,9 +483,9 @@ detached download.
 
 Two artifacts:
 
-- `TorrentGuard-1.0.0-windows-portable.zip` — **tested under Wine**, with
+- `TorrentGuard-0.1.0-windows-portable.zip` — **tested under Wine**, with
   bundled Python 3.14 + Tk. Extract and run `run-torrentguard.cmd`.
-- `TorrentGuard-1.0.0-windows-source.zip` — source installer/build kit for a
+- `TorrentGuard-0.1.0-windows-source.zip` — source installer/build kit for a
   Windows host (`packaging/windows/build.ps1` creates an optional PyInstaller
   `.exe` and Inno Setup installer).
 
@@ -631,6 +631,11 @@ about the advertised port; override it with `--announce-port <n>`.
 
 **"display is 640x480" / GUI looks clipped** — only relevant to the headless
 render helper, not to normal use.
+
+## License
+
+TorrentGuard is released under the **GNU General Public License v3.0 only**
+(`GPL-3.0-only`). See [LICENSE](LICENSE).
 
 ## Legal
 

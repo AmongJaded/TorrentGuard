@@ -41,4 +41,4 @@ if (-not $iscc) {
 }
 & $iscc.Source "packaging\windows\TorrentGuard.iss"
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
-Write-Host "Built dist\TorrentGuard-1.0.0-windows-setup.exe"
+Write-Host "Built dist\TorrentGuard-0.1.0-windows-setup.exe"

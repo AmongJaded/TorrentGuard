@@ -11,8 +11,8 @@ APP="$STAGE/app"; REPO="$STAGE/repo"
 mkdir -p "$APP/files/bin" "$APP/files/opt/torrentguard" "$APP/files/usr/lib" \
          "$APP/files/share/applications" "$APP/files/share/icons/hicolor/256x256/apps"
 cp -a "$ROOT/TorrentGuard.py" "$ROOT/torrentguard" "$ROOT/assets" "$ROOT/bin" \
-      "$ROOT/tools" "$ROOT/install.sh" "$ROOT/README.md" "$ROOT/docs" \
-      "$APP/files/opt/torrentguard/"
+      "$ROOT/tools" "$ROOT/install.sh" "$ROOT/README.md" "$ROOT/LICENSE" \
+      "$ROOT/docs" "$APP/files/opt/torrentguard/"
 if [[ -d "$ROOT/vendor/clamav" ]]; then
     mkdir -p "$APP/files/opt/torrentguard/vendor"
     cp -a "$ROOT/vendor/clamav" "$APP/files/opt/torrentguard/vendor/"
