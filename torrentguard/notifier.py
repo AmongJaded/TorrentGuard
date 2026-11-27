@@ -20,13 +20,14 @@ import sys
 
 def _env() -> dict:
     env = dict(os.environ)
+    uid = getattr(os, "getuid", lambda: 0)()
     if not env.get("DBUS_SESSION_BUS_ADDRESS"):
-        bus = f"unix:path=/run/user/{os.getuid()}/bus"
-        if os.path.exists(f"/run/user/{os.getuid()}/bus"):
+        bus = f"unix:path=/run/user/{uid}/bus"
+        if os.path.exists(f"/run/user/{uid}/bus"):
             env["DBUS_SESSION_BUS_ADDRESS"] = bus
     if not env.get("DISPLAY"):
         env["DISPLAY"] = ":0"
-        auths = sorted(glob.glob(f"/run/user/{os.getuid()}/xauth_*"))
+        auths = sorted(glob.glob(f"/run/user/{uid}/xauth_*"))
         if auths:
             env.setdefault("XAUTHORITY", auths[-1])
     return env

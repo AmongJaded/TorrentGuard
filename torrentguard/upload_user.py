@@ -18,7 +18,10 @@ plain bubblewrap sandbox, which is what a normal user can do on their own.
 from __future__ import annotations
 
 import os
-import pwd
+try:
+    import pwd
+except ImportError:            # Windows has no pwd module
+    pwd = None
 import shutil
 import subprocess
 import time
@@ -40,6 +43,8 @@ _check_cache: dict[str, tuple[float, dict]] = {}
 
 
 def user_exists(user: str = DEFAULT_USER) -> dict | None:
+    if pwd is None:
+        return None
     try:
         entry = pwd.getpwnam(user)
     except KeyError:

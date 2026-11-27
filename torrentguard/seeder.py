@@ -130,7 +130,7 @@ class Seeder:
                 f"only {len(self.have)}/{self.meta.piece_count} pieces verify; "
                 f"refusing to share a partial download")
         self.bitfield = wire.set_to_bitfield(self.have, self.meta.piece_count)
-        self.log(f"running as uid {os.getuid()} gid {os.getgid()}")
+        self.log(f"running as uid {getattr(os, "getuid", lambda: 0)()} gid {getattr(os, "getgid", lambda: 0)()}")
         self.log(f"sharing {self.meta.name}: {len(self.have)}/"
                  f"{self.meta.piece_count} pieces verified, "
                  f"{self.cfg.slots} upload slot(s), limit "
@@ -141,7 +141,7 @@ class Seeder:
             "name": self.meta.name,
             "share_dir": self.cfg.share_dir,
             "verified_pieces": len(self.have),
-            "uid": os.getuid(), "gid": os.getgid(),
+            "uid": getattr(os, "getuid", lambda: 0)(), "gid": getattr(os, "getgid", lambda: 0)(),
             "piece_count": self.meta.piece_count,
             "uploaded": self.stats["uploaded"],
             "requests": self.stats["requests"],

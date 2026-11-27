@@ -1,28 +1,38 @@
 # TorrentGuard 1.0.0 — artifacts
 
-Built 2026-11-26 on SteamOS/Linux. Source commit is the packaging commit.
+Built 2026-11-28 on SteamOS/Linux.
 
 | Artifact | Size | SHA-256 |
 |---|---:|---|
-| `TorrentGuard-1.0.0-steamos.run` | 166 MB | `cb8382f23bc143fa1d17cab59b55992daf356a45e8ddd61eb57f450be1541a6f` |
-| `TorrentGuard-1.0.0-steamos.tar.gz` | 166 MB | `995804024f91bba6016f76cf2cccc5cbe9bca5177c66cc5dd00151cb1ae9aa1f` |
-| `TorrentGuard-1.0.0-windows-source.zip` | 12 MB | `af23a22f0a02f0f62b113b3dae9d830aa49a6b165afea30ee65e36f4ebfe8410` |
+| `TorrentGuard-1.0.0-steamos.run` | 166 MB | `6201ab91ef0705e7ee777b7c9df4b50d4e00a2a297b5e8de1e6484207aaf22a1` |
+| `TorrentGuard-1.0.0-steamos.tar.gz` | 166 MB | `7a17fa218e8d37a6a452347289f376ebc09f81370788e13e6bf11070e36e2278` |
+| `TorrentGuard-1.0.0-x86_64.AppImage` | 220 MB | `501cf829e90557734da9d87374d7e4d3ebc7760ecaa26de7d6f357d598a5bad0` |
+| `TorrentGuard-1.0.0-x86_64.flatpak` | 197 MB | `b0ea2996741a35698a71e1718ab07f8aa8f9667b09e42e5dc11a4638d6439baf` |
+| `TorrentGuard-1.0.0-windows-portable.zip` | 29 MB | `880ca62d5e277327ae23b22181833397c0293c256169abebcdd47f5a1fa6062b` |
+| `TorrentGuard-1.0.0-windows-source.zip` | 29 MB | `77b2b7b4165136f676339ef403dc2803ac8235bf71f930f3a39b4757798773e3` |
 
-The files are in `dist/` (not committed). Rebuild with `tools/make_release.sh`.
+The files are in `dist/` (not committed). Rebuild everything with
+`tools/make_all_builds.sh`.
 
 ## Verified
 
-* SteamOS `.run` in a temporary `HOME`: install rc 0; CLI version 1.0.0;
-  doctor used the **installed** ClamAV and passed the EICAR self-test;
-  installed `torrentguard-gui --selftest` → 86 widgets; desktop file mode 755;
-  uninstall rc 0 removed launchers.
-* Tarball integrity (`tar -tzf` OK).
-* Windows zip integrity (`unzip -t` OK) and contains the app, icon.ico,
-  `install.ps1`, Inno Setup definition and PyInstaller build script.
+* **SteamOS `.run`** in a temporary `HOME`: install rc 0; CLI version 1.0.0;
+  doctor used the installed ClamAV and passed the EICAR self-test; installed
+  GUI self-test **94 widgets**. Tarball integrity checked with `tar -tzf`.
+* **AppImage**: CLI version; `doctor` found the bundled ClamAV and detected
+  EICAR; GUI self-test **94 widgets**; a detached download completed and its
+  child argv re-entered the AppImage via `TORRENTGUARD_SELF`.
+* **Flatpak**: installs from the `.flatpak` bundle; CLI version; GUI self-test
+  **94 widgets**; `doctor` found the sandboxed ClamAV and detected EICAR; a
+  detached download started and downloaded successfully. ClamAV's distro
+  shared-library closure is bundled inside the sandbox.
+* **Windows portable**: extracted and run under Wine with its bundled
+  Python/Tk; GUI self-test **94 widgets**; CLI version; a detached download
+  wrote the complete ISO. It is tested under Wine, **not on native Windows**.
 
-## Not verified
+## Windows limitations
 
-The Windows package is a **source installer/build kit**, not a `.exe`. No
-Windows host was available. The code still has POSIX-only layers (signals/
-process groups, `/proc` networking, bubblewrap, notify-send, Linux ClamAV).
-Do not advertise Windows as supported until it is ported and tested there.
+The portable Windows build runs the GUI, download engine, torrent parsing and
+type/structure scanning. ClamAV content scanning (no Windows engine bundled),
+VPN interface binding, bubblewrap/upload-user isolation and Linux socket audit
+are disabled. It is not feature-identical to the SteamOS build.

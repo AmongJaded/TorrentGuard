@@ -23,7 +23,7 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 
-from . import config as config_mod
+from . import runtime, config as config_mod
 from . import jobs, magnet, metainfo, netshield, signatures, upload_user
 from .metainfo import MetaInfo
 from .signatures import Risk
@@ -482,10 +482,10 @@ class AppState:
             return ""
         assert self.meta is not None
         scan = self.settings.scan_after if scan_after is None else bool(scan_after)
-        argv = [sys.executable, "-m", "torrentguard", "download",
+        argv = runtime.command("download",
                 self.torrent_path, "-d", self.settings.download_dir,
                 "--yes", "--quiet",
-                "--files", ",".join(str(n) for n in self.selected_numbers())]
+                "--files", ",".join(str(n) for n in self.selected_numbers()))
         if self.settings.max_download_kbps:
             argv += ["--max-download", str(self.settings.max_download_kbps)]
         if not scan:
@@ -682,8 +682,8 @@ class AppState:
             self.log("no .torrent file to share")
             return ""
         limit = self.settings.max_upload_kbps if limit_kbps is None else limit_kbps
-        argv = [sys.executable, "-m", "torrentguard", "seed", source,
-                "--share", folder, "--limit", str(limit), "--quiet"]
+        argv = runtime.command("seed", source,
+                "--share", folder, "--limit", str(limit), "--quiet")
         if listen_port:
             argv += ["--listen", str(listen_port)]
         if share_bytes:
@@ -708,7 +708,7 @@ class AppState:
         if not os.path.isdir(folder):
             self.log(f"no such folder: {folder}")
             return ""
-        argv = [sys.executable, "-m", "torrentguard", "scan", folder]
+        argv = runtime.command("scan", folder)
         if self.settings.incremental_scan:
             argv.append("--incremental")
         if self.settings.scan_workers > 0:
@@ -737,8 +737,8 @@ class AppState:
     def watch_folder(self) -> str:
         folder = self.settings.download_dir
         os.makedirs(folder, exist_ok=True)
-        argv = [sys.executable, "-m", "torrentguard", "watch", folder,
-                "-d", folder]
+        argv = runtime.command("watch", folder,
+                "-d", folder)
         job = jobs.spawn(argv, kind="watch", label="watch folder",
                          extra={"download_dir": folder})
         self.log(f"watching {folder} for new torrents as job {job['id']}")
@@ -751,8 +751,8 @@ class AppState:
             self.log("this job has no .torrent file to verify")
             return ""
         folder = job.get("download_dir") or self.settings.download_dir
-        argv = [sys.executable, "-m", "torrentguard", "verify", source,
-                "-d", folder]
+        argv = runtime.command("verify", source,
+                "-d", folder)
         verify = jobs.spawn(argv, kind="verify",
                             label=(job.get("label") or "verify")[:60],
                             extra={"download_dir": folder, "source": source})

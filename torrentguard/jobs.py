@@ -107,10 +107,15 @@ def spawn(argv: list[str], *, kind: str, label: str,
     env.setdefault("PYTHONPATH", os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))))
     with open(log, "ab") as fh:
+        kwargs = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            kwargs["start_new_session"] = True
         proc = subprocess.Popen(
             argv, stdout=fh, stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL, start_new_session=True, env=env,
-            cwd=cwd or os.getcwd())
+            stdin=subprocess.DEVNULL, env=env, cwd=cwd or os.getcwd(),
+            **kwargs)
     job = {
         "id": job_id, "kind": kind, "label": label, "pid": proc.pid,
         "started": time.time(), "status": "running", "log": log,
@@ -160,6 +165,8 @@ def _alive(pid: int) -> bool:
         return False
     except PermissionError:
         return True
+    except OSError:
+        return False
 
 
 def _proc_stat(pid: int) -> tuple[str, int] | None:

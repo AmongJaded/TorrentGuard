@@ -12,7 +12,7 @@ import os
 import shutil
 import time
 
-from . import jobs, metainfo
+from . import runtime, jobs, metainfo
 
 WATCHED_DIRNAME = ".torrentguard-watched"
 SUFFIXES = (".torrent", ".magnet")
@@ -71,8 +71,8 @@ def archive(source: str, directory: str) -> str:
 
 def download_argv(source: str, download_dir: str) -> list[str]:
     import sys
-    return [sys.executable, "-m", "torrentguard", "download", source,
-            "-d", download_dir, "--yes", "--quiet"]
+    return runtime.command("download", source,
+            "-d", download_dir, "--yes", "--quiet")
 
 
 def process_once(directory: str, download_dir: str, *,

@@ -22,7 +22,10 @@ output of `ip`, so there is no shell involved and nothing to poison via PATH.
 
 from __future__ import annotations
 
-import fcntl
+try:
+    import fcntl
+except ImportError:            # Windows: no POSIX ioctl/fcntl
+    fcntl = None
 import ipaddress
 import os
 import socket
@@ -211,6 +214,8 @@ def interfaces(*, sys_net: str = "/sys/class/net",
 
 
 def default_iface() -> str | None:
+    if os.name == "nt":
+        return "lan" if any(i.name == "lan" for i in interfaces()) else None
     return _default_iface()
 
 

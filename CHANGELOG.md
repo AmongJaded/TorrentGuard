@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added AppImage, Flatpak and portable Windows build recipes and artifacts.
+  AppImage and Flatpak bundle their own Python/Tk and ClamAV runtime libraries;
+  the Windows portable kit bundles Python/Tk and falls back to type scanning
+  because ClamAV/VPN/sandbox features are Linux-only.
+
 - Window sizing pass: the main window scrolls at compact heights, health badges wrap, and the VPN, Settings/Appearance, file picker, Peers and Quarantine dialogs have minimum sizes that keep their controls and footers visible.
 
 - Clicking the VPN health item opens a focused VPN configuration window with

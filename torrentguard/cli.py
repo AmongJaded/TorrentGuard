@@ -23,7 +23,7 @@ import time
 from typing import Iterable
 
 from . import (__version__, guard, magnet, metainfo, mktorrent, netshield,
-               signatures, storage, upload_user, watch as watch_mod)
+               runtime, signatures, storage, upload_user, watch as watch_mod)
 from .engine import Engine, EngineConfig, EngineError, make_peer_id
 from .metainfo import MetaInfo, TorrentError
 from .signatures import Risk
@@ -235,7 +235,7 @@ def cmd_download(args: argparse.Namespace) -> int:
 def _spawn_download(args: argparse.Namespace) -> int:
     """Start this download as a detached background job and return at once."""
     from . import jobs
-    argv = [sys.executable, "-m", "torrentguard", "download", args.source]
+    argv = runtime.command("download", args.source)
     argv += ["-d", os.path.abspath(os.path.expanduser(args.dir or DEFAULT_DIR))]
     if args.all:
         argv.append("--all")
@@ -287,8 +287,8 @@ def _run_isolated_download(args: argparse.Namespace) -> int:
     state = jobs.state_dir()
     download_dir = os.path.abspath(os.path.expanduser(args.dir or DEFAULT_DIR))
     os.makedirs(download_dir, exist_ok=True)
-    inner = [sys.executable, "-m", "torrentguard", "download", args.source,
-             "-d", download_dir, "--sandboxed"]
+    inner = runtime.command("download", args.source,
+             "-d", download_dir, "--sandboxed")
     if args.all:
         inner.append("--all")
     if args.only_ext:
@@ -863,11 +863,11 @@ def cmd_seed(args: argparse.Namespace) -> int:
             info = upload_user.detect()
             run_as = info["user"] if info["available"] else ""
         status = args.status_file or upload_user.status_path("seed")
-        argv = [sys.executable, "-m", "torrentguard", "seed", torrent,
+        argv = runtime.command("seed", torrent,
                 "--share", share, "--slots", str(args.slots),
                 "--limit", str(args.limit), "--duration", str(args.duration),
                 "--announce-port", str(args.announce_port),
-                "--status-file", status]
+                "--status-file", status)
         if run_as:
             argv += ["--run-as", run_as]
         if args.no_run_as:
@@ -964,8 +964,8 @@ def cmd_seed(args: argparse.Namespace) -> int:
         else:
             status_path = os.path.join(state_dir, "seed-status.json")
         inner_tail_sandboxed += ["--status-file", status_path]
-        inner = [sys.executable, "-m", "torrentguard", "seed",
-                 *inner_tail_sandboxed, "--sandboxed"]
+        inner = runtime.command("seed",
+                 *inner_tail_sandboxed, "--sandboxed")
         argv = build_bwrap_argv(share, root, inner, rw_dir=state_dir,
                                 ro_files=[torrent])
         print("  sandbox: only the share folder is visible (read-only); "

@@ -431,6 +431,12 @@ Artifact checksums and the exact verified/unverified split are in
 
 ## Installation
 
+Build every locally producible artifact with:
+
+```bash
+./tools/make_all_builds.sh
+```
+
 ### SteamOS / Linux (verified)
 
 A self-extracting per-user installer and a plain tarball are built by
@@ -449,15 +455,45 @@ HOME: install, `torrentguard --version`, `doctor`, installed `--selftest`,
 desktop entry (755) and uninstall. `dist/TorrentGuard-1.0.0-steamos.tar.gz` is
 the same tree for manual installation.
 
-### Windows (source installer / build kit, not a tested .exe)
+### AppImage
 
-`dist/TorrentGuard-1.0.0-windows-source.zip` contains a per-user
-`install.ps1` and `packaging/windows/build.ps1` for PyInstaller + Inno Setup.
-It was built on Linux; **no Windows host was available to run it**. The core
-code has POSIX dependencies (process groups/signals, `/proc` networking,
-bubblewrap, `notify-send`, vendored Linux ClamAV), so Windows remains
-unsupported until those layers are ported and tested. The zip installs the
-source app with Python 3.11+; see `README-WINDOWS.md` inside.
+```bash
+./tools/make_appimage.sh
+./dist/TorrentGuard-1.0.0-x86_64.AppImage --selftest
+```
+
+Built with a bundled Python 3.14/Tk runtime and the vendored ClamAV. Verified
+GUI self-test (`94 widgets`), CLI `doctor` (including EICAR detection) and a
+detached download job that re-enters the AppImage through
+`TORRENTGUARD_SELF`.
+
+### Flatpak
+
+```bash
+./tools/make_flatpak.sh
+flatpak install --user dist/TorrentGuard-1.0.0-x86_64.flatpak
+flatpak run org.torrentguard.TorrentGuard
+```
+
+Bundles Python/Tk and the ClamAV shared-library closure needed inside the
+sandbox. Verified install, GUI selftest, `doctor` (EICAR detected) and a
+detached download.
+
+### Windows
+
+Two artifacts:
+
+- `TorrentGuard-1.0.0-windows-portable.zip` — **tested under Wine**, with
+  bundled Python 3.14 + Tk. Extract and run `run-torrentguard.cmd`.
+- `TorrentGuard-1.0.0-windows-source.zip` — source installer/build kit for a
+  Windows host (`packaging/windows/build.ps1` creates an optional PyInstaller
+  `.exe` and Inno Setup installer).
+
+Windows runs the GUI, download engine, torrent parsing and type/structure
+scanning. ClamAV content scanning, VPN interface binding, bubblewrap/upload
+user isolation and the Linux listening-socket audit are not available there;
+see `packaging/windows/README-WINDOWS.md`. It is not feature-identical to the
+SteamOS build.
 
 ## ClamAV (included, no root needed)
 

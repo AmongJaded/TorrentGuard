@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+
+from . import runtime
 import sys
 
 __all__ = ["notify"]
@@ -26,10 +28,10 @@ def notify(title: str, body: str = "", *, path: str = "",
             os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         try:
             subprocess.Popen(
-                [sys.executable, "-m", "torrentguard.notifier",
-                 "--title", str(title)[:120], "--body", str(body)[:400],
-                 "--path", os.path.abspath(os.path.expanduser(path)),
-                 "--label", label],
+                runtime.command(
+                    "--title", str(title)[:120], "--body", str(body)[:400],
+                    "--path", os.path.abspath(os.path.expanduser(path)),
+                    "--label", label, notifier=True),
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 stdin=subprocess.DEVNULL, start_new_session=True, env=env)
             return True

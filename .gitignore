@@ -7,3 +7,6 @@ _testdata/
 
 dist/
 .build-venv/
+
+packaging/appimage/runtime-x86_64
+packaging/windows/WinPython*.exe

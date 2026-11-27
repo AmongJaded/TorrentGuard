@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TorrentGuard
+Comment=Download-only torrent client with a malware firewall
+Exec=torrentguard
+Icon=torrentguard
+Terminal=false
+Categories=Network;FileTransfer;Security;
