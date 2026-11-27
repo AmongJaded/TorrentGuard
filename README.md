@@ -14,6 +14,8 @@ application code is **12,811 lines of Python** you can read.
 > sandbox work only on Linux/SteamOS. The Windows build is tested under Wine,
 > not on native Windows.
 
+**Download:** [TorrentGuard v0.1](https://github.com/AmongJaded/TorrentGuard/releases/tag/v0.1) — SteamOS/Steam Deck: `.run`; other Linux: AppImage or Flatpak; Windows: portable `.zip`.
+
 ```
   ┌──────────────────────────────────────────────────────────────┐
   │  .torrent ──► preflight ──► download ──► verify ──► scan     │
@@ -22,6 +24,8 @@ application code is **12,811 lines of Python** you can read.
 ```
 
 ---
+
+![TorrentGuard main window](docs/screenshots/main-jobs.png)
 
 ## What it actually protects you from
 
