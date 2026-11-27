@@ -1451,18 +1451,44 @@ class VpnWindow(tk.Toplevel):
         self.app = app
         self.title("TorrentGuard — VPN configuration")
         self.configure(bg=BG)
-        self.geometry(_dialog_geometry(parent, 720, 620))
-        self.minsize(620, 480)
+        self.geometry(_dialog_geometry(parent, 900, 780))
+        self.minsize(650, 480)
         self.transient(parent)
-        panel = ttk.Frame(self, style="Panel.TFrame", padding=16)
-        panel.pack(fill="both", expand=True)
+
+        actions = ttk.Frame(self, style="Panel.TFrame", padding=(16, 10))
+        actions.pack(fill="x", side="bottom")
+        ttk.Button(actions, text="Open network settings",
+                   command=self._open_network).pack(side="left")
+        ttk.Button(actions, text="Close", command=self.destroy).pack(
+            side="right")
+        ttk.Button(actions, text="Save", style="Accent.TButton",
+                   command=self._save).pack(side="right", padx=(0, 8))
+
+        body = ttk.Frame(self, style="Panel.TFrame")
+        body.pack(fill="both", expand=True)
+        canvas = tk.Canvas(body, bg=PANEL, highlightthickness=0,
+                           borderwidth=0)
+        scroll = ttk.Scrollbar(body, orient="vertical",
+                               command=canvas.yview,
+                               style="Vertical.TScrollbar")
+        canvas.configure(yscrollcommand=scroll.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        panel = ttk.Frame(canvas, style="Panel.TFrame", padding=16)
+        window = canvas.create_window((0, 0), window=panel, anchor="nw")
+        panel.bind("<Configure>", lambda _e: canvas.configure(
+            scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda event: canvas.itemconfigure(
+            window, width=max(1, event.width)))
+        self._canvas = canvas
+        self._scroll = scroll
 
         ttk.Label(panel, text="VPN configuration", style="Panel.TLabel",
                   font=(UI_FONT, 15, "bold")).pack(anchor="w")
         ttk.Label(panel,
                   text="TorrentGuard binds outbound traffic to the VPN "
                        "interface; it does not log in to a VPN provider.",
-                  style="PanelMuted.TLabel", wraplength=650,
+                  style="PanelMuted.TLabel", wraplength=760,
                   justify="left").pack(anchor="w", pady=(4, 12))
 
         row = ttk.Frame(panel, style="Panel.TFrame")
@@ -1476,8 +1502,12 @@ class VpnWindow(tk.Toplevel):
         ttk.Button(row, text="Refresh", command=self._refresh).pack(
             side="left")
         self.status = ttk.Label(panel, text="", style="PanelMuted.TLabel",
-                                wraplength=650, justify="left")
+                                wraplength=760, justify="left")
         self.status.pack(anchor="w", pady=(8, 0))
+        self.mesh_status = ttk.Label(
+            panel, text="", style="PanelMuted.TLabel", wraplength=760,
+            justify="left")
+        self.mesh_status.pack(anchor="w", pady=(4, 0))
 
         self.require_var = tk.BooleanVar(value=state.settings.require_vpn)
         ttk.Checkbutton(panel,
@@ -1488,7 +1518,7 @@ class VpnWindow(tk.Toplevel):
         ttk.Label(panel,
                   text="Empty interface means no VPN binding. A configured "
                        "interface that is down fails closed.",
-                  style="PanelMuted.TLabel", wraplength=650).pack(
+                  style="PanelMuted.TLabel", wraplength=760).pack(
             anchor="w", pady=(4, 12))
 
         ttk.Label(panel, text="NordVPN on SteamOS", style="Panel.TLabel",
@@ -1500,7 +1530,8 @@ class VpnWindow(tk.Toplevel):
             "manually.\n"
             "2. Copy the service username/password shown there — not your "
             "normal account password.\n"
-            "3. Download a server's .ovpn file.\n"
+            "3. Open the OpenVPN config files tab at the top, choose "
+            "OpenVPN UDP or TCP and a server, then download the .ovpn file.\n"
             "4. Open the desktop network applet → Configure Network "
             "Connections → + → VPN → OpenVPN → Import, select the .ovpn, "
             "enter the service credentials, save and connect.\n"
@@ -1508,33 +1539,26 @@ class VpnWindow(tk.Toplevel):
             "using Nord's app), tick the fail-closed box, and Save."
         )
         ttk.Label(panel, text=nord, style="PanelMuted.TLabel",
-                  wraplength=650, justify="left").pack(anchor="w",
+                  wraplength=760, justify="left").pack(anchor="w",
                                                        pady=(4, 0))
         ttk.Label(panel,
                   text="If the VPN section is missing, open Network Settings "
                        "and install/import the OpenVPN plugin first. "
                        "TorrentGuard never stores your Nord credentials.",
-                  style="PanelMuted.TLabel", wraplength=650,
+                  style="PanelMuted.TLabel", wraplength=760,
                   justify="left").pack(anchor="w", pady=(8, 12))
-
-        actions = ttk.Frame(panel, style="Panel.TFrame")
-        actions.pack(fill="x", side="bottom")
-        ttk.Button(actions, text="Open network settings",
-                   command=self._open_network).pack(side="left")
-        ttk.Button(actions, text="Close", command=self.destroy).pack(
-            side="right")
-        ttk.Button(actions, text="Save", style="Accent.TButton",
-                   command=self._save).pack(side="right", padx=(0, 8))
         self._refresh()
 
     def _refresh(self) -> None:
         try:
-            candidates = netshield.vpn_candidates(include_mesh=False)
+            all_vpns = netshield.vpn_candidates(include_mesh=True)
         except Exception as exc:                    # noqa: BLE001
-            candidates = []
+            all_vpns = []
             error = str(exc)
         else:
             error = ""
+        candidates = [iface for iface in all_vpns if iface.is_vpn]
+        meshes = [iface for iface in all_vpns if iface.is_mesh]
         names = [iface.name for iface in candidates]
         current = self.iface_var.get().strip()
         values = [""] + names
@@ -1554,6 +1578,18 @@ class VpnWindow(tk.Toplevel):
             self.status.configure(
                 text="No VPN interface is up yet. Configure and connect the "
                      "VPN, then press Refresh.", foreground=WARN)
+        if meshes:
+            mesh = ", ".join(f"{i.name} ({', '.join(i.ipv4)})"
+                             for i in meshes if i.ipv4)
+            self.mesh_status.configure(
+                text=f"Local mesh: {mesh} up. This stays available for your "
+                     "devices; TorrentGuard binds torrent traffic only to the "
+                     "exit VPN above.", foreground=MUTED)
+        else:
+            self.mesh_status.configure(
+                text="Local mesh: no Tailscale/mesh interface is up. "
+                     "TorrentGuard only needs the exit VPN above.",
+                foreground=MUTED)
 
     def _save(self) -> None:
         iface = self.iface_var.get().strip()

@@ -145,7 +145,9 @@ The same layout at 1024×768 is in
   configured VPN that is down), missing ClamAV, missing sandbox and an open port
   are red; shares are amber; healthy checks are green. Clicking the VPN item
   opens a focused setup window with interface detection, fail-closed binding and
-  NordVPN-on-SteamOS instructions. Job rows are coloured by
+  NordVPN-on-SteamOS instructions. Tailscale/mesh is shown separately and is
+  never used as the torrent exit; it keeps its own routes while torrent traffic
+  binds to Nord. Job rows are coloured by
   state, and a stalled/erroring download turns its progress bar red.
 * **A calm telemetry hierarchy.** Live speed is the focal figure, with peers,
   downloaded and ETA quieter beside it. Health is a dot+label strip and job

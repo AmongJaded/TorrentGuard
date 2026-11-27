@@ -4,7 +4,11 @@
 
 - Clicking the VPN health item opens a focused VPN configuration window with
   interface detection, fail-closed binding, a KDE Network Settings shortcut and
-  NordVPN-on-SteamOS manual OpenVPN instructions.
+  NordVPN-on-SteamOS manual OpenVPN instructions. Tailscale/mesh interfaces are
+  shown separately and remain independent: torrent traffic binds to the exit
+  VPN, while Tailscale keeps its own routes for device access. The VPN window
+  now sizes itself to the screen, scrolls its body when height is short, and
+  keeps Save/Close/Open-network buttons fixed and visible.
 
 - ClamAV definitions now update automatically with `freshclam` on app start and
   every six hours in a background thread. The newest definition date appears in

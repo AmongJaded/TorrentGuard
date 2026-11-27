@@ -4,9 +4,9 @@ Built 2026-11-26 on SteamOS/Linux. Source commit is the packaging commit.
 
 | Artifact | Size | SHA-256 |
 |---|---:|---|
-| `TorrentGuard-1.0.0-steamos.run` | 166 MB | `962bbffed13639ddbdd76a2ed0b833ed7fdeb554ab93d7d585d4c5da847dd519` |
-| `TorrentGuard-1.0.0-steamos.tar.gz` | 166 MB | `72a313f0c19ad6770a1402df198ec5808102f5d42866b98de43fe549bf5f5f4f` |
-| `TorrentGuard-1.0.0-windows-source.zip` | 12 MB | `0b4037400e7eb193f4f37063332905af9ad0ef652395185cff2c6c3227e9b157` |
+| `TorrentGuard-1.0.0-steamos.run` | 166 MB | `3874ac50bcd7530487e9c2b36ab212f7751ff260d1dbf5dd3defb282fef9a2ee` |
+| `TorrentGuard-1.0.0-steamos.tar.gz` | 166 MB | `5206f4721b0a646587fa320d22453d6adfbb62fb09ee7579fcc3965272381e26` |
+| `TorrentGuard-1.0.0-windows-source.zip` | 12 MB | `ba19bfe29a7f8826aa3ae70a69cae543103d2b1272d61a2f708b6bb470124a67` |
 
 The files are in `dist/` (not committed). Rebuild with `tools/make_release.sh`.
 
