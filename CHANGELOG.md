@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Clicking the VPN health item opens a focused VPN configuration window with
+  interface detection, fail-closed binding, a KDE Network Settings shortcut and
+  NordVPN-on-SteamOS manual OpenVPN instructions.
+
 - ClamAV definitions now update automatically with `freshclam` on app start and
   every six hours in a background thread. The newest definition date appears in
   the health strip; definitions older than three days are marked amber, and

@@ -143,7 +143,9 @@ The same layout at 1024×768 is in
   back an optional timeout; the default is forever.
 * **Problems are red.** The badge row is a live health strip: `VPN off` (or a
   configured VPN that is down), missing ClamAV, missing sandbox and an open port
-  are red; shares are amber; healthy checks are green. Job rows are coloured by
+  are red; shares are amber; healthy checks are green. Clicking the VPN item
+  opens a focused setup window with interface detection, fail-closed binding and
+  NordVPN-on-SteamOS instructions. Job rows are coloured by
   state, and a stalled/erroring download turns its progress bar red.
 * **A calm telemetry hierarchy.** Live speed is the focal figure, with peers,
   downloaded and ETA quieter beside it. Health is a dot+label strip and job

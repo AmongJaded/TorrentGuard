@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -653,7 +654,7 @@ class TorrentGuardGUI:
             "ClamAV content scanning is active; keygen/PUA signatures are advisories.",
             defs_tip,
             "bubblewrap sandbox is available for sharing.",
-            "Optional VPN binding; a configured VPN that is down fails closed.",
+            "Optional VPN binding; a configured VPN that is down fails closed. Click to configure.",
         )
         if len(badges) != len(self._badge_labels):
             for frame, _dot, _word in self._badge_labels:
@@ -672,6 +673,11 @@ class TorrentGuardGUI:
                 self._badge_labels.append((frame, dot, word))
                 self._badge_tooltips.append(
                     ToolTip(frame, badge_tips[index]))
+                if index == 6:
+                    for widget in (frame, dot, word):
+                        widget.configure(cursor="hand2")
+                        widget.bind("<Button-1>",
+                                    lambda _e: self._open_vpn_settings())
         for (frame, dot, word), (text, state) in zip(self._badge_labels,
                                                      badges):
             colour = (OK, WARN, BAD)[state]
@@ -1393,6 +1399,9 @@ class TorrentGuardGUI:
     def _open_settings(self) -> None:
         SettingsWindow(self.root, self.state, self)
 
+    def _open_vpn_settings(self) -> None:
+        VpnWindow(self.root, self.state, self)
+
     def _apply_theme(self, name: str) -> None:
         name = _use_theme(name)
         self._theme = name
@@ -1430,6 +1439,167 @@ class TorrentGuardGUI:
                     "TorrentGuard to see them."):
                 return
         self.root.destroy()
+
+
+class VpnWindow(tk.Toplevel):
+    """Focused VPN setup: pick the VPN interface and explain Nord on SteamOS."""
+
+    def __init__(self, parent: tk.Misc, state: AppState,
+                 app: TorrentGuardGUI) -> None:
+        super().__init__(parent)
+        self.state = state
+        self.app = app
+        self.title("TorrentGuard — VPN configuration")
+        self.configure(bg=BG)
+        self.geometry(_dialog_geometry(parent, 720, 620))
+        self.minsize(620, 480)
+        self.transient(parent)
+        panel = ttk.Frame(self, style="Panel.TFrame", padding=16)
+        panel.pack(fill="both", expand=True)
+
+        ttk.Label(panel, text="VPN configuration", style="Panel.TLabel",
+                  font=(UI_FONT, 15, "bold")).pack(anchor="w")
+        ttk.Label(panel,
+                  text="TorrentGuard binds outbound traffic to the VPN "
+                       "interface; it does not log in to a VPN provider.",
+                  style="PanelMuted.TLabel", wraplength=650,
+                  justify="left").pack(anchor="w", pady=(4, 12))
+
+        row = ttk.Frame(panel, style="Panel.TFrame")
+        row.pack(fill="x")
+        ttk.Label(row, text="VPN interface", style="Panel.TLabel").pack(
+            side="left")
+        self.iface_var = tk.StringVar(value=state.settings.vpn_iface or "")
+        self.combo = ttk.Combobox(row, textvariable=self.iface_var,
+                                  width=24)
+        self.combo.pack(side="left", padx=8)
+        ttk.Button(row, text="Refresh", command=self._refresh).pack(
+            side="left")
+        self.status = ttk.Label(panel, text="", style="PanelMuted.TLabel",
+                                wraplength=650, justify="left")
+        self.status.pack(anchor="w", pady=(8, 0))
+
+        self.require_var = tk.BooleanVar(value=state.settings.require_vpn)
+        ttk.Checkbutton(panel,
+                        text="Refuse to start downloads unless this VPN is up",
+                        variable=self.require_var,
+                        style="Panel.TCheckbutton").pack(anchor="w",
+                                                         pady=(10, 0))
+        ttk.Label(panel,
+                  text="Empty interface means no VPN binding. A configured "
+                       "interface that is down fails closed.",
+                  style="PanelMuted.TLabel", wraplength=650).pack(
+            anchor="w", pady=(4, 12))
+
+        ttk.Label(panel, text="NordVPN on SteamOS", style="Panel.TLabel",
+                  font=(UI_FONT, 12, "bold")).pack(anchor="w")
+        nord = (
+            "SteamOS ships NetworkManager, but not NordVPN's Linux app. "
+            "Use Nord's manual OpenVPN profile:\n"
+            "1. Sign in at my.nordaccount.com → VPN → Set up NordVPN "
+            "manually.\n"
+            "2. Copy the service username/password shown there — not your "
+            "normal account password.\n"
+            "3. Download a server's .ovpn file.\n"
+            "4. Open the desktop network applet → Configure Network "
+            "Connections → + → VPN → OpenVPN → Import, select the .ovpn, "
+            "enter the service credentials, save and connect.\n"
+            "5. Return here, press Refresh, select tun0 (or nordlynx if "
+            "using Nord's app), tick the fail-closed box, and Save."
+        )
+        ttk.Label(panel, text=nord, style="PanelMuted.TLabel",
+                  wraplength=650, justify="left").pack(anchor="w",
+                                                       pady=(4, 0))
+        ttk.Label(panel,
+                  text="If the VPN section is missing, open Network Settings "
+                       "and install/import the OpenVPN plugin first. "
+                       "TorrentGuard never stores your Nord credentials.",
+                  style="PanelMuted.TLabel", wraplength=650,
+                  justify="left").pack(anchor="w", pady=(8, 12))
+
+        actions = ttk.Frame(panel, style="Panel.TFrame")
+        actions.pack(fill="x", side="bottom")
+        ttk.Button(actions, text="Open network settings",
+                   command=self._open_network).pack(side="left")
+        ttk.Button(actions, text="Close", command=self.destroy).pack(
+            side="right")
+        ttk.Button(actions, text="Save", style="Accent.TButton",
+                   command=self._save).pack(side="right", padx=(0, 8))
+        self._refresh()
+
+    def _refresh(self) -> None:
+        try:
+            candidates = netshield.vpn_candidates(include_mesh=False)
+        except Exception as exc:                    # noqa: BLE001
+            candidates = []
+            error = str(exc)
+        else:
+            error = ""
+        names = [iface.name for iface in candidates]
+        current = self.iface_var.get().strip()
+        values = [""] + names
+        if current and current not in values:
+            values.append(current)
+        self.combo.configure(values=values)
+        up = ", ".join(f"{i.name} ({', '.join(i.ipv4)})"
+                       for i in candidates if i.ipv4)
+        if up:
+            self.status.configure(
+                text=f"Detected VPN interface(s): {up}. Select one, then Save.",
+                foreground=OK)
+        elif error:
+            self.status.configure(text=f"Could not inspect interfaces: {error}",
+                                  foreground=BAD)
+        else:
+            self.status.configure(
+                text="No VPN interface is up yet. Configure and connect the "
+                     "VPN, then press Refresh.", foreground=WARN)
+
+    def _save(self) -> None:
+        iface = self.iface_var.get().strip()
+        require = bool(self.require_var.get())
+        if require and not iface:
+            self.status.configure(
+                text="Select a VPN interface before requiring one.",
+                foreground=BAD)
+            return
+        s = self.state.settings
+        s.vpn_iface = iface or None
+        s.require_vpn = require
+        self.state.save_settings()
+        self.state.log(f"VPN: interface {iface or 'off'}, "
+                       f"require={'on' if require else 'off'}")
+        try:
+            self.app._dirty = True
+            self.app._refresh_badges()
+        except Exception:                           # noqa: BLE001
+            pass
+        self.destroy()
+
+    def _open_network(self) -> None:
+        candidates = (
+            ("kcmshell6", ["kcm_networkmanagement"]),
+            ("systemsettings", ["kcm_networkmanagement"]),
+            ("nm-connection-editor", []),
+        )
+        for name, args in candidates:
+            path = shutil.which(name)
+            if not path:
+                continue
+            try:
+                subprocess.Popen([path, *args], start_new_session=True,
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+            except OSError:
+                continue
+            self.status.configure(
+                text=f"Opened {name}. Create/import the VPN connection there, "
+                     "then press Refresh.", foreground=OK)
+            return
+        self.status.configure(
+            text="No KDE network-settings command was found. Use the desktop "
+                 "network applet → Configure Network Connections.",
+            foreground=WARN)
 
 
 def _dialog_geometry(parent: tk.Misc, width: int, height: int) -> str:
