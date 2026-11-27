@@ -1149,8 +1149,9 @@ class TorrentGuardGUI:
         tk.Label(titles, text="Add from a magnet link", bg=PANEL, fg=FG,
                  font=(UI_FONT, 16, "bold"), anchor="w").pack(fill="x")
         tk.Label(titles,
-                 text="Paste a magnet link, or use the Paste button. "
-                      "Right-click the box for Paste/Copy.",
+                 text="Paste a magnet link or use Paste. "
+                      "Right-click for Paste/Copy.",
+                 wraplength=520,
                  bg=PANEL, fg=MUTED, font=(UI_FONT, 9),
                  anchor="w").pack(fill="x", pady=(2, 0))
         close = tk.Label(header, text="×", bg=PANEL, fg=MUTED,
@@ -2010,12 +2011,15 @@ class HelpDialog(tk.Toplevel):
         super().__init__(parent)
         self.title("Keyboard shortcuts")
         self.configure(bg=BG)
-        self.geometry(_dialog_geometry(parent, 520, 360))
+        self.geometry(_dialog_geometry(parent, 640, 420))
+        self.minsize(620, 400)
         self.transient(parent)
         body = ttk.Frame(self, style="Panel.TFrame", padding=16)
         body.pack(fill="both", expand=True)
         ttk.Label(body, text="Keyboard shortcuts", style="JobTitle.TLabel").pack(
             anchor="w")
+        close = ttk.Button(body, text="Close", command=self.destroy)
+        close.pack(side="bottom", anchor="e", pady=(14, 0))
         rows = (
             ("Ctrl+O", "Add a .torrent"),
             ("Ctrl+N", "Paste a magnet link"),
@@ -2033,8 +2037,6 @@ class HelpDialog(tk.Toplevel):
                 side="left")
             tk.Label(row, text=action, bg=PANEL, fg=FG, anchor="w").pack(
                 side="left")
-        ttk.Button(body, text="Close", command=self.destroy).pack(
-            side="bottom", anchor="e", pady=(14, 0))
 
 
 class LogDialog(tk.Toplevel):
@@ -2261,7 +2263,7 @@ class SettingsWindow(tk.Toplevel):
         self.title("TorrentGuard — settings")
         self.configure(bg=BG)
         self.geometry(_dialog_geometry(parent, 900, 700))
-        self.minsize(660, 620)
+        self.minsize(1000, 620)
         nb = ttk.Notebook(self)
         self.nb = nb
         nb.pack(fill="both", expand=True, padx=12, pady=12)
@@ -2275,7 +2277,7 @@ class SettingsWindow(tk.Toplevel):
     # limits -------------------------------------------------------------
     def _build_limits(self, nb: ttk.Notebook) -> None:
         tab = ttk.Frame(nb, style="Panel.TFrame", padding=16)
-        nb.add(tab, text="Speed limits")
+        nb.add(tab, text="Speed")
         s = self.state.settings
         self.dl_var = tk.StringVar(value=f"{s.max_download_kbps:g}")
         self.ul_var = tk.StringVar(value=f"{s.max_upload_kbps:g}")
@@ -2408,7 +2410,7 @@ class SettingsWindow(tk.Toplevel):
         self.max_active_var = tk.StringVar(value=str(s.max_active_downloads))
         ttk.Entry(tab, textvariable=self.max_active_var, width=10).grid(
             row=5, column=1, sticky="w", padx=8, pady=(14, 0))
-        ttk.Label(tab, text="0 = unlimited; extras are queued",
+        ttk.Label(tab, text="0 = unlimited; queued",
                   style="PanelMuted.TLabel").grid(row=5, column=2, sticky="w",
                                                   pady=(14, 0))
         self.ac_var = tk.BooleanVar(value=s.only_on_ac)
@@ -2421,7 +2423,7 @@ class SettingsWindow(tk.Toplevel):
         self.night_var = tk.StringVar(value=s.night)
         ttk.Entry(tab, textvariable=self.night_var, width=10).grid(
             row=7, column=1, sticky="w", padx=8, pady=(10, 0))
-        ttk.Label(tab, text="hours, e.g. 23-7 (empty = any time)",
+        ttk.Label(tab, text="23-7; empty = any",
                   style="PanelMuted.TLabel").grid(row=7, column=2, sticky="w",
                                                   pady=(10, 0))
         ttk.Label(tab, text="Scan threads", style="Panel.TLabel").grid(
@@ -2430,7 +2432,7 @@ class SettingsWindow(tk.Toplevel):
         ttk.Spinbox(tab, from_=0, to=32, width=8,
                     textvariable=self.scan_workers_var).grid(
             row=8, column=1, sticky="w", padx=8, pady=(14, 0))
-        ttk.Label(tab, text="0 = auto (¼ cores; 1 when busy)",
+        ttk.Label(tab, text="0 = auto",
                   style="PanelMuted.TLabel").grid(row=8, column=2,
                                                   sticky="w", pady=(14, 0))
         self.scan_adaptive_var = tk.BooleanVar(value=s.scan_adaptive)
@@ -2455,7 +2457,7 @@ class SettingsWindow(tk.Toplevel):
         self.vpn_var = tk.StringVar(value=s.vpn_iface or "")
         ttk.Entry(tab, textvariable=self.vpn_var, width=18).grid(
             row=0, column=1, sticky="w", padx=8)
-        ttk.Label(tab, text="e.g. wg0, tun0 — empty means no VPN binding",
+        ttk.Label(tab, text="e.g. wg0, tun0",
                   style="PanelMuted.TLabel").grid(row=0, column=2, sticky="w")
         self.require_vpn_var = tk.BooleanVar(value=s.require_vpn)
         ttk.Checkbutton(tab, text="Refuse to start unless that VPN is up",
@@ -2475,7 +2477,7 @@ class SettingsWindow(tk.Toplevel):
     # sharing ------------------------------------------------------------
     def _build_sharing(self, nb: ttk.Notebook) -> None:
         tab = ttk.Frame(nb, style="Panel.TFrame", padding=16)
-        nb.add(tab, text="Sharing (upload)")
+        nb.add(tab, text="Sharing")
         ttk.Label(tab, text="Share one finished torrent",
                   style="Panel.TLabel",
                   font=(UI_FONT, 12, "bold")).grid(
@@ -2527,11 +2529,14 @@ class SettingsWindow(tk.Toplevel):
         ttk.Label(tab, text=user_note, style="PanelMuted.TLabel",
                   wraplength=700).grid(row=6, column=0, columnspan=3,
                                        sticky="w", pady=(10, 0))
-        ttk.Button(tab, text="Save", command=self._save).grid(
-            row=7, column=0, sticky="w", pady=(16, 0))
-        ttk.Button(tab, text="Start sharing", style="Accent.TButton",
-                   command=self._start_sharing).grid(
-            row=7, column=1, sticky="w", pady=(16, 0), padx=8)
+        share_actions = ttk.Frame(tab, style="Panel.TFrame")
+        share_actions.grid(row=7, column=0, columnspan=3, sticky="w",
+                           pady=(16, 0))
+        ttk.Button(share_actions, text="Save",
+                   command=self._save).pack(side="left")
+        ttk.Button(share_actions, text="Start sharing",
+                   style="Accent.TButton",
+                   command=self._start_sharing).pack(side="left", padx=8)
         self.share_status = ttk.Label(tab, text="", style="PanelMuted.TLabel")
         self.share_status.grid(row=8, column=0, columnspan=3, sticky="w",
                                pady=(10, 0))
