@@ -371,6 +371,7 @@ class TorrentGuardGUI:
         menu.add_command(label="Clear finished", command=self._clear_finished)
         actions.configure(menu=menu)
         actions.pack(side="left", padx=(8, 0))
+        self.actions_btn = actions
         ToolTip(actions, "All download actions, grouped")
 
         wrap = ttk.Frame(jobs_frame, style="Panel.TFrame")
@@ -549,8 +550,12 @@ class TorrentGuardGUI:
 
     # -- responsive width / log height -----------------------------------
     def _on_canvas_configure(self, event) -> None:
+        # Fill the window when it is taller than the content; otherwise use
+        # the content height so the scrollbar can reach everything.
+        height = max(event.height, self.outer.winfo_reqheight())
         self._main_canvas.itemconfigure(self._main_window,
-                                        width=max(1, event.width))
+                                        width=max(1, event.width),
+                                        height=max(1, height))
 
     def _on_outer_configure(self, _event=None) -> None:
         canvas = self._main_canvas
@@ -579,6 +584,12 @@ class TorrentGuardGUI:
         if event.widget is not self.root:
             return
         self._layout_badges()
+        width = self.root.winfo_width()
+        if width < 1150:
+            if self.context_btn.winfo_manager():
+                self.context_btn.pack_forget()
+        elif not self.context_btn.winfo_manager():
+            self.context_btn.pack(side="left", before=self.actions_btn)
         height = self.root.winfo_height()
         lines = 3 if height >= 780 else 2 if height >= 700 else 1
         if int(self.log_text.cget("height")) != lines:
