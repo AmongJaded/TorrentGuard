@@ -2147,7 +2147,6 @@ class QuarantineDialog(tk.Toplevel):
         foot = ttk.Frame(self, style="Panel.TFrame", padding=12)
         foot.pack(fill="x")
         self.status = ttk.Label(foot, text="", style="PanelMuted.TLabel")
-        self.status.pack(side="left")
         ttk.Button(foot, text="Close", command=self.destroy).pack(side="right")
         more = ttk.Menubutton(foot, text="More ▾")
         menu = tk.Menu(more, tearoff=0, bg=PANEL, fg=FG,
@@ -2160,6 +2159,9 @@ class QuarantineDialog(tk.Toplevel):
             side="right", padx=6)
         ttk.Button(foot, text="Restore", style="Accent.TButton",
                    command=self._restore).pack(side="right", padx=6)
+        self.status.pack(side="left", fill="x", expand=True)
+        foot.pack_forget()
+        foot.pack(side="bottom", fill="x", before=wrap)
         self._refresh()
 
     def _refresh(self) -> None:
