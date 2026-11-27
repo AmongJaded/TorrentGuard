@@ -6,8 +6,13 @@ unless you explicitly share one specific torrent, opens
 it downloaded before you can run anything.
 
 It is written from scratch in plain Python (standard library only). There is
-no libtorrent, no bundled binary, no third-party dependency to trust: the whole
-codebase is ~4,000 lines you can read.
+no libtorrent, no bundled binary, no third-party dependency to trust: the
+application code is **12,811 lines of Python** you can read.
+
+> **Windows note:** Windows currently gets only the **file-type and structure
+> checks**. ClamAV content scanning, VPN interface binding, and the upload
+> sandbox work only on Linux/SteamOS. The Windows build is tested under Wine,
+> not on native Windows.
 
 ```
   ┌──────────────────────────────────────────────────────────────┐
