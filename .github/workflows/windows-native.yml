@@ -9,6 +9,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Python version
         run: python --version
+      - name: Windows environment
+        shell: pwsh
+        run: |
+          python -c "import os,sys; print('LOCALAPPDATA=', os.environ.get('LOCALAPPDATA')); print('USERPROFILE=', os.environ.get('USERPROFILE')); print('HOME=', os.environ.get('HOME')); print('CWD=', os.getcwd()); sys.path.insert(0, '.'); import torrentguard.jobs as j; print('STATE=', j.STATE_DIR)"
+
       - name: AppContainer API probe
         continue-on-error: true
         shell: pwsh
