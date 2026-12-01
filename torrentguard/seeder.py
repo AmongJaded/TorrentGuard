@@ -118,7 +118,8 @@ class Seeder:
 
     # -- preparation -----------------------------------------------------
     def prepare(self) -> None:
-        os.makedirs(self.cfg.share_dir, exist_ok=True)
+        if not os.path.isdir(self.cfg.share_dir):
+            raise SeedError(f"share folder does not exist: {self.cfg.share_dir}")
         self.have = self.store.recheck()
         self.stats["verified_pieces"] = len(self.have)
         if not self.have:

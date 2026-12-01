@@ -209,10 +209,10 @@ def _grant_parents(path: str) -> None:
     for parent in _parents(path):
         try:
             _grant(parent, "X")
-        except SandboxError:
-            # An already-system-readable parent is fine; only the target path
-            # itself must be granted.
-            pass
+        except SandboxError as exc:
+            if os.environ.get("TG_DEBUG"):
+                print(f"win_sandbox parent ACL failed: {parent}: {exc}",
+                      file=sys.stderr, flush=True)
 
 
 def _env_block(values: dict[str, str]) -> ctypes.Array:
