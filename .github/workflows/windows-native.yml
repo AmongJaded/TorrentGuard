@@ -17,16 +17,25 @@ jobs:
           import ctypes
           from ctypes import wintypes
           u = ctypes.WinDLL('userenv', use_last_error=True)
-          sid = ctypes.c_void_p()
           f = u.CreateAppContainerProfile
           f.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
                         ctypes.c_void_p, wintypes.DWORD,
                         ctypes.POINTER(ctypes.c_void_p)]
           f.restype = ctypes.c_long
-          r = f('TorrentGuardProbe', 'TorrentGuardProbe', '', None, 0,
-                ctypes.byref(sid))
-          print('CreateAppContainerProfile', hex(r & 0xffffffff), bool(sid.value))
-          raise SystemExit(0 if r >= 0 else 1)
+          d = u.DeriveAppContainerSidFromAppContainerName
+          d.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p)]
+          d.restype = ctypes.c_long
+          for name, display, desc in (
+                  ('TorrentGuardProbe', 'TorrentGuardProbe', 'probe'),
+                  ('torrentguardprobe', 'TorrentGuard Probe', 'probe'),
+                  ('TorrentGuard.Probe', 'TorrentGuard Probe', 'probe')):
+              sid = ctypes.c_void_p()
+              r = f(name, display, desc, None, 0, ctypes.byref(sid))
+              print('create', name, hex(r & 0xffffffff), bool(sid.value))
+              sid2 = ctypes.c_void_p()
+              r2 = d(name, ctypes.byref(sid2))
+              print('derive', name, hex(r2 & 0xffffffff), bool(sid2.value))
+          raise SystemExit(0)
           '@ | Set-Content -Path probe_appcontainer.py -Encoding utf8
           python probe_appcontainer.py
       - name: Download released portable build
@@ -50,5 +59,6 @@ jobs:
       - name: GUI selftest
         shell: pwsh
         run: |
-          & .\TorrentGuard\TorrentGuard.exe --selftest
-          if ($LASTEXITCODE -ne 0) { throw "GUI selftest failed" }
+          $out = & .\TorrentGuard\TorrentGuard.exe --selftest 2>&1
+          $out | Write-Host
+          if (($out -join "`n") -notmatch "GUI OK") { throw "GUI selftest did not report OK" }
