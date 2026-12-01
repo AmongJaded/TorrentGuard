@@ -27,9 +27,14 @@ _STATUS_CACHE: dict = {"at": 0.0, "value": None, "key": None}
 
 
 def state_dir() -> str:
-    return (os.environ.get("TORRENTGUARD_STATE_DIR")
-            or os.path.join(os.path.expanduser("~"), ".local", "state",
-                            "torrentguard"))
+    if os.environ.get("TORRENTGUARD_STATE_DIR"):
+        return os.environ["TORRENTGUARD_STATE_DIR"]
+    if os.name == "nt":
+        base = (os.environ.get("LOCALAPPDATA")
+                or os.path.join(os.path.expanduser("~"), "AppData", "Local"))
+        return os.path.join(base, "TorrentGuard")
+    return os.path.join(os.path.expanduser("~"), ".local", "state",
+                        "torrentguard")
 
 
 def db_dir() -> str:

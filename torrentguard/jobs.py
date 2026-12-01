@@ -25,8 +25,16 @@ __all__ = ["state_dir", "spawn", "enqueue", "start_queued", "list_jobs",
            "load", "update", "stop", "refresh", "log_path", "new_id", "remove",
            "pause", "resume", "restart"]
 
-STATE_DIR = os.environ.get("TORRENTGUARD_STATE_DIR") or os.path.join(
-    os.path.expanduser("~"), ".local", "state", "torrentguard")
+def _default_state_dir() -> str:
+    if os.name == "nt":
+        base = (os.environ.get("LOCALAPPDATA")
+                or os.path.join(os.path.expanduser("~"), "AppData", "Local"))
+        return os.path.join(base, "TorrentGuard")
+    return os.path.join(os.path.expanduser("~"), ".local", "state",
+                        "torrentguard")
+
+
+STATE_DIR = os.environ.get("TORRENTGUARD_STATE_DIR") or _default_state_dir()
 JOBS_DIR = os.path.join(STATE_DIR, "jobs")
 LOGS_DIR = os.path.join(STATE_DIR, "logs")
 
