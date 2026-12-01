@@ -103,7 +103,8 @@ jobs:
           $port = 47890
           $seeder = Start-Process -FilePath ".\TorrentGuard\tgcli.exe" -ArgumentList @("seed", ".\appc.torrent", "--share", ".\appc-share", "--listen", "$port", "--duration", "30", "--no-run-as", "--quiet") -PassThru -NoNewWindow
           Start-Sleep -Seconds 3
-          $p = Start-Process -FilePath ".\TorrentGuard\tgcli.exe" -ArgumentList @("download", ".\appc.torrent", "-d", ".\appc-dl", "--peer", "127.0.0.1", "$port", "--no-scan", "--isolated", "--yes") -Wait -PassThru -NoNewWindow
+          $env:TG_DEBUG = "1"
+          $p = Start-Process -FilePath ".\TorrentGuard\tgcli.exe" -ArgumentList @("download", ".\appc.torrent", "-d", ".\appc-dl", "--peer", "127.0.0.1", "$port", "--no-scan", "--isolated", "--yes", "--give-up-after", "20") -Wait -PassThru -NoNewWindow
           Write-Host "TG_DOWNLOAD_EXIT=$($p.ExitCode)"
           try { Get-Content ".\appc-dl\demo" } catch { Write-Host "missing download" }
           Stop-Process -Id $seeder.Id -Force -ErrorAction SilentlyContinue
