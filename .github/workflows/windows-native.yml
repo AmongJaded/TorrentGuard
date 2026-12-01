@@ -104,7 +104,9 @@ jobs:
           $seeder = Start-Process -FilePath ".\TorrentGuard\tgcli.exe" -ArgumentList @("seed", ".\appc.torrent", "--share", ".\appc-share", "--listen", "$port", "--duration", "60", "--no-run-as", "--status-file", "appc-seed.json") -PassThru -NoNewWindow
           Start-Sleep -Seconds 3
           $env:TG_DEBUG = "1"
-          $p = Start-Process -FilePath ".\TorrentGuard\tgcli.exe" -ArgumentList @("download", ".\appc.torrent", "-d", ".\appc-dl", "--peer", "127.0.0.1", "$port", "--no-scan", "--isolated", "--yes", "--give-up-after", "20") -Wait -PassThru -NoNewWindow
+          $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } | Select-Object -First 1).IPAddress
+          Write-Host "TG_PEER_IP=$ip"
+          $p = Start-Process -FilePath ".\TorrentGuard\tgcli.exe" -ArgumentList @("download", ".\appc.torrent", "-d", ".\appc-dl", "--peer", "$ip", "$port", "--no-scan", "--isolated", "--yes", "--give-up-after", "20") -Wait -PassThru -NoNewWindow
           Write-Host "TG_DOWNLOAD_EXIT=$($p.ExitCode)"
           try { Get-Content "appc-seed.json" } catch { Write-Host "no seeder status" }
           try { Get-Content ".\appc-dl\demo" } catch { Write-Host "missing download" }
