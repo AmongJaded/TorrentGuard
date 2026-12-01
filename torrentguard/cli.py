@@ -1049,6 +1049,12 @@ def cmd_seed(args: argparse.Namespace) -> int:
             status_path = os.path.join(state_dir, "seed-status.json")
             tail += ["--status-file", status_path]
         inner = runtime.command("seed", *tail, "--sandboxed")
+        if os.environ.get("TG_DEBUG"):
+            print("seed paths", {"cwd": os.getcwd(), "file": __file__,
+                                 "share": share, "torrent": torrent,
+                                 "state": state_dir,
+                                 "executable": sys.executable},
+                  file=sys.stderr)
         print("  sandbox: Windows AppContainer; only the share is readable",
               file=sys.stderr)
         try:

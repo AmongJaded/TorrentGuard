@@ -155,7 +155,7 @@ def available() -> bool:
     try:
         _profile_sid()
         return True
-    except (OSError, SandboxError):
+    except (OSError, AttributeError, SandboxError):
         return False
 
 
@@ -270,6 +270,12 @@ def run(argv: list[str], *, read_dirs: list[str], write_dirs: list[str],
         _grant_read(path)
 
     app = os.path.abspath(argv[0])
+    if os.environ.get("TG_DEBUG"):
+        print("win_sandbox", {"app_root": app_root, "app": app,
+                              "read_dirs": read_dirs, "write_dirs": write_dirs,
+                              "read_files": read_files, "cwd": cwd,
+                              "state": write_dirs[0] if write_dirs else None},
+              file=sys.stderr)
     if not os.path.isfile(app):
         raise SandboxError(f"sandbox executable not found: {app}")
     command = subprocess.list2cmdline([app, *argv[1:]])
