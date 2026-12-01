@@ -1,0 +1,52 @@
+name: Windows native build
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+      - name: Seed bundled ClamAV from the current portable artifact
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/AmongJaded/TorrentGuard/releases/download/v0.1/TorrentGuard-0.1.0-windows-portable.zip" -OutFile tg-seed.zip
+          Expand-Archive tg-seed.zip -DestinationPath tg-seed
+          New-Item -ItemType Directory -Path vendor -Force | Out-Null
+          Copy-Item "tg-seed\\TorrentGuard\\_internal\\vendor\\clamav-win" "vendor\\clamav-win" -Recurse -Force
+      - name: Build GUI, CLI and installer
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File packaging\\windows\\build.ps1
+      - name: Native smoke tests
+        shell: pwsh
+        run: |
+          & .\\dist\\TorrentGuard\\tgcli.exe doctor
+          if ($LASTEXITCODE -ne 0) { throw "doctor failed" }
+          New-Item -ItemType Directory -Path eicar -Force | Out-Null
+          Set-Content -Path eicar\\eicar.txt -NoNewline -Value 'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+          $scan = Start-Process -FilePath ".\\dist\\TorrentGuard\\tgcli.exe" -ArgumentList "scan", ".\\eicar" -Wait -PassThru -NoNewWindow
+          Write-Host "TG_SCAN_EXIT=$($scan.ExitCode)"
+          if ($scan.ExitCode -ne 2) { throw "EICAR scan failed" }
+          $gui = (& .\\dist\\TorrentGuard\\TorrentGuard.exe --selftest 2>&1 | Out-String)
+          Write-Host $gui
+          if ($gui -notmatch "GUI OK") { throw "GUI selftest failed" }
+          New-Item -ItemType Directory -Path appc-share -Force | Out-Null
+          Set-Content -Path appc-share\\demo -Value "payload" -NoNewline
+          & .\\dist\\TorrentGuard\\tgcli.exe create .\\appc-share\\demo -o .\\appc.torrent
+          & .\\dist\\TorrentGuard\\tgcli.exe seed .\\appc.torrent --share .\\appc-share --isolated --duration 5 --no-run-as --quiet
+          if ($LASTEXITCODE -ne 0) { throw "AppContainer seed failed" }
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: TorrentGuard-windows-native
+          path: |
+            dist/TorrentGuard-0.1.0-windows-portable.zip
+            dist/TorrentGuard-0.1.0-windows-setup.exe
+          if-no-files-found: error

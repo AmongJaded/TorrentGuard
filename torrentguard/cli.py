@@ -1227,8 +1227,14 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                        "sharing will run without isolation"))
     upload_info = upload_user.detect()
     if os.name == "nt":
-        checks.append(("upload user", False,
-                       "Windows: seeder runs as the current user"))
+        from . import win_sandbox
+        if win_sandbox.available():
+            checks.append(("upload user", True,
+                           "AppContainer sandbox (current user, restricted "
+                           "to granted folders)"))
+        else:
+            checks.append(("upload user", False,
+                           "Windows: seeder runs as the current user"))
     else:
         checks.append(("upload user", upload_info["available"],
                        (f"{upload_info['user']} (uid {upload_info['uid']})"

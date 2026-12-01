@@ -44,6 +44,8 @@ if (Test-Path "dist\TorrentGuard") { Remove-Item "dist\TorrentGuard" -Recurse -F
 Copy-Item "dist-gui\TorrentGuard" "dist\TorrentGuard" -Recurse
 Copy-Item "packaging\windows\run-torrentguard.cmd" "dist\TorrentGuard\run-torrentguard.cmd" -Force
 Copy-Item "packaging\windows\README-WINDOWS.md" "dist\TorrentGuard\README-WINDOWS.txt" -Force
+Copy-Item "LICENSE" "dist\TorrentGuard\LICENSE" -Force
+Compress-Archive -Path "dist\TorrentGuard" -DestinationPath "dist\TorrentGuard-0.1.0-windows-portable.zip" -Force
 
 $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
 if (-not $iscc) {

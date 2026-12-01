@@ -249,13 +249,63 @@ def _proc_stat(pid: int) -> tuple[str, int] | None:
         return None
 
 
+def _windows_process_parents() -> dict[int, int]:
+    """Map PID -> parent PID via the Toolhelp process snapshot."""
+    import ctypes
+    from ctypes import wintypes
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE,
+                                         ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.Process32NextW.argtypes = [wintypes.HANDLE,
+                                        ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    snapshot = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)
+    if snapshot in (None, wintypes.HANDLE(-1).value):
+        return {}
+    entries: dict[int, int] = {}
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        if not kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
+            return {}
+        while True:
+            entries[int(entry.th32ProcessID)] = int(entry.th32ParentProcessID)
+            if not kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
+                break
+    finally:
+        kernel32.CloseHandle(snapshot)
+    return entries
+
+
 def _tree(pid: int) -> list[int]:
     """pid plus all of its descendants (sudo -> bwrap -> python)."""
     if not _alive(pid):
         return []
     if os.name == "nt":
-        # Windows has no /proc tree here; stop() still terminates the job.
-        return [pid]
+        parents = _windows_process_parents()
+        seen: list[int] = [pid]
+        index = 0
+        while index < len(seen) and len(seen) < 64:
+            current = seen[index]
+            index += 1
+            for child, parent in parents.items():
+                if parent == current and child not in seen:
+                    seen.append(child)
+        return seen
     seen: list[int] = [pid]
     index = 0
     while index < len(seen) and len(seen) < 64:
@@ -300,9 +350,13 @@ def pause(job_id: str) -> bool:
         if job.get("status") == "paused":
             return True
         pid = job.get("pid", 0)
-        if not _alive(pid) or not _windows_set_suspended(pid, True):
+        pids = _tree(pid)
+        if not pids or not all(_windows_set_suspended(target, True)
+                               for target in pids):
+            for target in pids:
+                _windows_set_suspended(target, False)
             return False
-        update(job_id, status="paused", paused_pids=[pid])
+        update(job_id, status="paused", paused_pids=pids)
         return True
     job = load(job_id)
     if job is None:
@@ -334,9 +388,10 @@ def resume(job_id: str) -> dict | None:
         return None
     if job.get("status") == "paused":
         if os.name == "nt":
-            pid = (job.get("paused_pids") or [job.get("pid", 0)])[0]
-            if _alive(pid) and not _windows_set_suspended(pid, False):
-                return None
+            pids = [p for p in (job.get("paused_pids") or [job.get("pid", 0)])
+                    if _alive(p)]
+            for target in pids:
+                _windows_set_suspended(target, False)
             update(job_id, status="running", paused_pids=[])
             return load(job_id)
         pids = [p for p in (job.get("paused_pids") or [job.get("pid", 0)])
