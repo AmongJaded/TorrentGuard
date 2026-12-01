@@ -23,5 +23,6 @@ Isolated sharing/downloads use a native Windows **AppContainer**. The worker
 gets read access only to the app and the named share (or download folder), write
 access only to state and the download folder, plus internet/private-network
 capabilities. There is no separate Unix upload user; the AppContainer SID is the
-boundary. The Linux listening-socket proof is replaced by the Windows TCP owner
-table.
+boundary. Windows blocks AppContainer loopback connections, so a sandboxed
+download from a peer on the same PC needs the sandbox switch off; remote peers
+work. The Linux listening-socket proof is replaced by the Windows TCP owner table.

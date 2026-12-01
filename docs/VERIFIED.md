@@ -12,10 +12,11 @@ Date: 2026-11-23.
 
 ---
 
-## 0. Windows `.exe` build (Wine, 2026-12-01)
+## 0. Windows `.exe` build (Wine + native CI, 2026-12-01)
 
-The Windows build was cross-compiled on this Linux host with portable Wine +
-WinPython, using the real Windows PyInstaller. Artifacts:
+The Windows build is cross-compiled on this Linux host with portable Wine +
+WinPython, and built/tested natively in GitHub Actions with Python 3.14,
+PyInstaller and Inno Setup 7. Native artifacts:
 
 - `TorrentGuard-0.1.0-windows-portable.zip` — `TorrentGuard.exe`,
   `tgcli.exe`, `_internal/vendor/clamav-win`, `LICENSE`
@@ -40,8 +41,10 @@ enumeration, default route, source-address binding, pause/resume, ClamAV
 download scan and quarantine. **Not native Windows**; this is a Wine test.
 The Windows build uses a native AppContainer + ACL sandbox (no separate Unix
 upload user). A native Windows GitHub Actions runner passed doctor, EICAR,
-sandboxed sharing, and GUI selftest; Wine also covered downloads and the
-installer. The Linux build keeps bubblewrap + the upload user.
+GUI selftest, sandboxed sharing, and sandboxed pause/resume. AppContainer
+loopback isolation blocks a local same-host peer; remote downloads are the
+supported path. Wine also covered the installer and normal downloads. The
+Linux build keeps bubblewrap + the upload user.
 
 ## 1. Unit + integration suite
 
