@@ -96,6 +96,12 @@ jobs:
           & .\TorrentGuard\tgcli.exe jobs stop $job
           if ($LASTEXITCODE -ne 0) { throw "sandboxed stop failed" }
 
+      - name: Allow AppContainer loopback for the local-peer test
+        shell: pwsh
+        run: |
+          & CheckNetIsolation.exe LoopbackExempt -a -n=TorrentGuard.Sandbox
+          Write-Host "CHECKNET_EXIT=$LASTEXITCODE"
+
       - name: AppContainer download smoke
         shell: pwsh
         run: |
