@@ -38,6 +38,11 @@ jobs:
           raise SystemExit(0)
           '@ | Set-Content -Path probe_appcontainer.py -Encoding utf8
           python probe_appcontainer.py
+      - name: AppContainer launch probe
+        shell: pwsh
+        run: |
+          python tools/win_appcontainer_probe.py
+
       - name: Download released portable build
         shell: pwsh
         run: |
