@@ -30,7 +30,7 @@ TorrentGuard portable for Windows
 Double-click run-torrentguard.cmd (or create a shortcut to it).
 
 Bundled: Python 3.14 + Tk. Your downloads and settings go under
-%USERPROFILE%\.local\state\torrentguard and %USERPROFILE%\Downloads\TorrentGuard.
+%LOCALAPPDATA%\TorrentGuard and %USERPROFILE%\Downloads\TorrentGuard.
 
 Windows support status:
 - download engine, torrent parsing, GUI, type/structure scanning: ported and

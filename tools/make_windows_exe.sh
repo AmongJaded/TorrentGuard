@@ -89,7 +89,7 @@ Windows support:
 - console commands: tgcli.exe info/scan/download/seed/...; GUI: TorrentGuard.exe
 
 This build is self-contained. Settings and download state go under
-%USERPROFILE%\.local\state\torrentguard.
+%LOCALAPPDATA%\TorrentGuard.
 TXT
 
 mkdir -p "$ROOT/dist"
