@@ -1506,6 +1506,9 @@ def main(argv: Iterable[str] | None = None) -> int:
                        path=folder, label="Open folder")
         return code
     except (TorrentError, EngineError, OSError) as exc:
+        if os.environ.get("TG_DEBUG"):
+            import traceback
+            traceback.print_exc()
         print(f"\n{PROG}: {exc}", file=sys.stderr)
         if job_id:
             from . import jobs as _jobs
