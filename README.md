@@ -7,7 +7,7 @@ it downloaded before you can run anything.
 
 It is written from scratch in plain Python (standard library only). There is
 no libtorrent, no bundled binary, no third-party dependency to trust: the
-application code is **13,364 lines of Python** you can read.
+application code is **13,366 lines of Python** you can read.
 
 > **Windows note:** Windows currently gets only the **file-type and structure
 > checks**. ClamAV content scanning, VPN interface binding, and the upload

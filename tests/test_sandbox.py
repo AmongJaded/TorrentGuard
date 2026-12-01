@@ -121,7 +121,13 @@ class TestSandboxedDownload(unittest.IsolatedAsyncioTestCase):
         env = dict(os.environ)
         env["PYTHONPATH"] = repo
         env["TORRENTGUARD_DISABLE_CLAMAV"] = "1"
-        cmd = [sys.executable, "-m", "torrentguard", "download", torrent,
+        # The sandbox deliberately exposes only /usr.  A test runner living in
+        # a virtualenv under $HOME is invisible there; use the system Python
+        # that the real launcher uses.
+        python = sys.executable
+        if not python.startswith("/usr/") and os.path.exists("/usr/bin/python3"):
+            python = "/usr/bin/python3"
+        cmd = [python, "-m", "torrentguard", "download", torrent,
                "-d", download_dir, "--peer", "127.0.0.1", str(seeder.port),
                "--isolated", "--yes", "--quiet", "--no-scan"]
         proc = await asyncio.create_subprocess_exec(
