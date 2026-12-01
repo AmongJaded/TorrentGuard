@@ -77,7 +77,7 @@ def profile():
     f.restype = ctypes.c_long
     r = f("TorrentGuardProbe", "TorrentGuard Probe", "probe", None, 0,
           ctypes.byref(sid))
-    if r == 0x800700B7:
+    if (r & 0xffffffff) == 0x800700B7:
         d = userenv.DeriveAppContainerSidFromAppContainerName
         d.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p)]
         d.restype = ctypes.c_long
