@@ -43,6 +43,11 @@ jobs:
         run: |
           python tools/win_appcontainer_probe.py
 
+      - name: Sandbox module probe
+        shell: pwsh
+        run: |
+          python tools/win_sandbox_unit_probe.py
+
       - name: Download released portable build
         shell: pwsh
         run: |
