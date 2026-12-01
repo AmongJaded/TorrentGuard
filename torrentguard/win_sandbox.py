@@ -107,6 +107,13 @@ class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
                 ("PeakJobMemoryUsed", ctypes.c_size_t)]
 
 
+def _local_free(ptr: ctypes.c_void_p) -> None:
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    kernel32.LocalFree(ptr)
+
+
 def _sid_string(sid: ctypes.c_void_p) -> str:
     adv = ctypes.WinDLL("advapi32", use_last_error=True)
     out = wintypes.LPWSTR()
@@ -115,7 +122,7 @@ def _sid_string(sid: ctypes.c_void_p) -> str:
     try:
         return out.value
     finally:
-        ctypes.WinDLL("kernel32").LocalFree(out)
+        _local_free(out)
 
 
 def _profile_sid() -> ctypes.c_void_p:
@@ -357,4 +364,4 @@ def run(argv: list[str], *, read_dirs: list[str], write_dirs: list[str],
             kernel32.CloseHandle(job)
         kernel32.DeleteProcThreadAttributeList(attr_list)
         for cap in caps:
-            ctypes.WinDLL("kernel32").LocalFree(cap)
+            _local_free(cap)
