@@ -558,6 +558,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if os.environ.get("TG_DEBUG"):
+        print("seeder argv", sys.argv, "share", repr(args.share),
+              "cwd", os.getcwd(), file=sys.stderr, flush=True)
     return asyncio.run(_run(args))
 
 
