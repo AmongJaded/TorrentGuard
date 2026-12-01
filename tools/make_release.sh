@@ -99,7 +99,9 @@ for item in TorrentGuard.py TorrentGuardCLI.py torrentguard assets; do
 done
 find "$WAPP" -name __pycache__ -type d -prune -exec rm -rf {} +
 find "$WAPP" -name '*.pyc' -delete
-cp -a "$ROOT/packaging/windows/." "$WIN/packaging/windows/"
+for f in build.ps1 fetch-clamav.ps1 install.ps1 README-WINDOWS.md run-torrentguard.cmd TorrentGuard.iss WinPython64-3.14.10.0dot.exe; do
+    [[ -e "$ROOT/packaging/windows/$f" ]] && cp -a "$ROOT/packaging/windows/$f" "$WIN/packaging/windows/"
+done
 cp -a "$ROOT/packaging/windows/install.ps1" "$WIN/"
 cp -a "$ROOT/packaging/windows/run-torrentguard.cmd" "$WIN/"
 cp -a "$ROOT/packaging/windows/README-WINDOWS.md" "$WIN/"

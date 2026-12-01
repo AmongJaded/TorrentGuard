@@ -22,6 +22,10 @@ if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 
 $dataArgs = @("--add-data", "assets;assets")
 $winClam = Join-Path $Root "vendor\clamav-win"
+if (-not (Test-Path (Join-Path $winClam "clamscan.exe"))) {
+    $fetch = Join-Path $PSScriptRoot "fetch-clamav.ps1"
+    if (Test-Path $fetch) { & $fetch }
+}
 if (Test-Path $winClam) {
     $dataArgs += @("--add-data", "vendor\clamav-win;vendor\clamav-win")
 }

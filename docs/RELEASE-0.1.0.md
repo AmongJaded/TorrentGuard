@@ -1,6 +1,6 @@
 # TorrentGuard 0.1.0 — artifacts
 
-Built 2026-11-28 on SteamOS/Linux. Released as tag **v0.1**.
+Built 2026-11-28 on SteamOS/Linux; Windows assets refreshed 2026-12-01. Released as tag **v0.1**.
 
 | Artifact | Size | SHA-256 |
 |---|---:|---|
@@ -8,8 +8,9 @@ Built 2026-11-28 on SteamOS/Linux. Released as tag **v0.1**.
 | `TorrentGuard-0.1.0-steamos.tar.gz` | 166 MB | `56ffd9813b2c3275e654926d69c5d11ac6b57bb9a38bc920b2a9d964a0c61bc1` |
 | `TorrentGuard-0.1.0-x86_64.AppImage` | 220 MB | `dec742b06d50ecb2f00c45f53a856de46b29d4d8f9eb8ba11d41fac28579fc4d` |
 | `TorrentGuard-0.1.0-x86_64.flatpak` | 198 MB | `cc777cd2d10cff8c61c8055e15a417a56cd5fe0620d261d4568b90b904052cdb` |
-| `TorrentGuard-0.1.0-windows-portable.zip` | 29 MB | `5c32f73628b0a62ab74a11144e554bdcbf9028be5a230dcee56fb4b46c61d3ea` |
-| `TorrentGuard-0.1.0-windows-source.zip` | 19 MB | `eb2f793acf506c0aa35d429fe8d57cec01a863ee10fa2d1f1ca527939d3bfa76` |
+| `TorrentGuard-0.1.0-windows-portable.zip` | 147 MB | `6cb3ba485c1d251ae80e8cc98b1bb3680c683ab1dc08db85c1f9b6a32743053e` |
+| `TorrentGuard-0.1.0-windows-setup.exe` | 134 MB | `59e963b2fc13319e6206e176d9fdf6541d8d3931987147769d53d99263a6b30c` |
+| `TorrentGuard-0.1.0-windows-source.zip` | 19 MB | `1ff837f738a41a17bf680b4275abb962adbdd6f0a8d3428476f7b206d56211d9` |
 
 Rebuild everything with `tools/make_all_builds.sh`.
 
