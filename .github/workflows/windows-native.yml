@@ -99,7 +99,9 @@ jobs:
       - name: Allow AppContainer loopback for the local-peer test
         shell: pwsh
         run: |
-          & CheckNetIsolation.exe LoopbackExempt -a -n=TorrentGuard.Sandbox
+          $sid = python -c "import sys; sys.path.insert(0, '.'); from torrentguard import win_sandbox; print(win_sandbox._sid_string(win_sandbox._profile_sid()))"
+          Write-Host "TG_CONTAINER_SID=$sid"
+          & CheckNetIsolation.exe LoopbackExempt -a -p=$sid
           Write-Host "CHECKNET_EXIT=$LASTEXITCODE"
 
       - name: AppContainer download smoke
