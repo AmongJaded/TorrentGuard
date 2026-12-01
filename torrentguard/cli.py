@@ -311,7 +311,7 @@ def _run_isolated_download(args: argparse.Namespace) -> int:
     """Re-exec this download inside bubblewrap (only the target folder is writable)."""
     from . import jobs
     from .sandbox import build_download_sandbox, bwrap_available
-    if not bwrap_available():
+    if os.name != "nt" and not bwrap_available():
         print(f"{PROG}: --isolated needs bubblewrap (bwrap) installed",
               file=sys.stderr)
         return 1
