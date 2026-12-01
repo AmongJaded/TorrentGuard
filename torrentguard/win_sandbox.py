@@ -208,7 +208,7 @@ def _grant_write(path: str) -> None:
 def _grant_parents(path: str) -> None:
     for parent in _parents(path):
         try:
-            _grant(parent, "X")
+            _grant(parent, "RX")
         except SandboxError as exc:
             if os.environ.get("TG_DEBUG"):
                 print(f"win_sandbox parent ACL failed: {parent}: {exc}",
