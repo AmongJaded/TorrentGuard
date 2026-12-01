@@ -41,10 +41,10 @@ enumeration, default route, source-address binding, pause/resume, ClamAV
 download scan and quarantine. **Not native Windows**; this is a Wine test.
 The Windows build uses a native AppContainer + ACL sandbox (no separate Unix
 upload user). A native Windows GitHub Actions runner passed doctor, EICAR,
-GUI selftest, sandboxed sharing, and sandboxed pause/resume. AppContainer
-loopback isolation blocks a local same-host peer; remote downloads are the
-supported path. Wine also covered the installer and normal downloads. The
-Linux build keeps bubblewrap + the upload user.
+GUI selftest, native normal download, native installer/install, sandboxed
+sharing and sandboxed pause/resume. AppContainer loopback isolation blocks a
+local same-host peer; remote downloads are the supported path. Wine also
+covered installer behavior. The Linux build keeps bubblewrap + the upload user.
 
 ## 1. Unit + integration suite
 

@@ -35,8 +35,10 @@ The portable Windows build runs the GUI, download engine, torrent parsing,
 type/structure scanning, bundled ClamAV content scanning (with freshclam),
 VPN interface detection/binding, sharing and detached jobs. Isolated
 sharing/downloads use a native Windows AppContainer plus ACLs, with network
-capabilities and no home-directory access. This was tested under Wine and in
-a native Windows GitHub Actions runner.
+capabilities and no home-directory access. Native CI also verified a normal
+download and the installer. AppContainer loopback isolation blocks a
+same-host peer; remote sandboxed downloads are supported. Tested under Wine
+and in a native Windows GitHub Actions runner.
 
 ## License
 
