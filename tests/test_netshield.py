@@ -6,6 +6,15 @@ import unittest
 from torrentguard import netshield
 
 
+class TestWindowsNames(unittest.TestCase):
+    def test_windows_adapter_names_classify(self):
+        self.assertEqual(netshield._kind("NordLynx"), "vpn")
+        self.assertEqual(netshield._kind("OpenVPN TAP-Windows6"), "vpn")
+        self.assertEqual(netshield._kind("Wi-Fi"), "wifi")
+        self.assertEqual(netshield._kind("Ethernet 2"), "ethernet")
+        self.assertEqual(netshield._kind("Tailscale"), "mesh")
+
+
 class TestInterfaceParsing(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="tg-net-")

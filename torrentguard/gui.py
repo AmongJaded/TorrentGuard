@@ -658,6 +658,16 @@ class TorrentGuardGUI:
     def _refresh_badges(self) -> None:
         clam = guard.find_clamscan()
         bwrap = bool(shutil.which("bwrap"))
+        if os.name == "nt":
+            sandbox_text, sandbox_state = "no fs sandbox", 1
+            sandbox_tip = ("Windows sharing runs as your user in a separate "
+                           "process; the Linux build adds a bubblewrap "
+                           "filesystem boundary.")
+        else:
+            sandbox_text, sandbox_state = (
+                "sandboxed" if bwrap else "unsandboxed",
+                0 if bwrap else 2)
+            sandbox_tip = "bubblewrap sandbox is available for sharing."
         try:
             no_port = netshield.audit().get("no_listener", True)
         except Exception:
@@ -721,7 +731,7 @@ class TorrentGuardGUI:
             ("hash-verified", 0),
             ("ClamAV on" if clam else "no antivirus", 0 if clam else 2),
             (defs_text, defs_state),
-            ("sandboxed" if bwrap else "unsandboxed", 0 if bwrap else 2),
+            (sandbox_text, sandbox_state),
             (vpn_label, vpn_state),
         ]
         badge_tips = (
@@ -730,7 +740,7 @@ class TorrentGuardGUI:
             "Every piece was SHA-1 checked against the torrent before writing.",
             "ClamAV content scanning is active; keygen/PUA signatures are advisories.",
             defs_tip,
-            "bubblewrap sandbox is available for sharing.",
+            sandbox_tip,
             "Optional VPN binding; a configured VPN that is down fails closed. Click to configure.",
         )
         if len(badges) != len(self._badge_labels):
@@ -2331,14 +2341,14 @@ class SettingsWindow(tk.Toplevel):
         ttk.Label(tab, text="KiB/s applied to sharing",
                   style="PanelMuted.TLabel").grid(row=1, column=2, sticky="w")
         self.sandbox_dl = tk.BooleanVar(value=s.sandbox_downloads)
-        ttk.Checkbutton(tab, text="Sandbox downloads (bubblewrap: only the "
-                                  "download folder is writable)",
+        ttk.Checkbutton(tab, text="Sandbox downloads (bubblewrap; Linux only: "
+                                  "only the download folder is writable)",
                         variable=self.sandbox_dl,
                         style="Panel.TCheckbutton").grid(
             row=2, column=0, columnspan=3, sticky="w", pady=(14, 0))
         self.sandbox_ul = tk.BooleanVar(value=s.sandbox_uploads)
-        ttk.Checkbutton(tab, text="Sandbox uploads (only the shared folder is "
-                                  "visible, read-only)",
+        ttk.Checkbutton(tab, text="Sandbox uploads (bubblewrap; Linux only: only "
+                                  "the shared folder is visible, read-only)",
                         variable=self.sandbox_ul,
                         style="Panel.TCheckbutton").grid(
             row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))

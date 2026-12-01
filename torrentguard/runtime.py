@@ -17,5 +17,9 @@ def command(*args: str, notifier: bool = False) -> list[str]:
     appimage = os.environ.get("TORRENTGUARD_SELF")
     if appimage:
         return [appimage, entry, *args]
+    if getattr(sys, "frozen", False):
+        # PyInstaller's sys.executable is TorrentGuard.exe; `-m torrentguard`
+        # would be interpreted by the exe itself, not by Python.
+        return [sys.executable, entry, *args]
     module = "torrentguard.notifier" if notifier else "torrentguard"
     return [sys.executable, "-m", module, *args]

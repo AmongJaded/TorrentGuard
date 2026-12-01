@@ -188,6 +188,34 @@ def _windows_alive(pid: int) -> bool:
         return False
 
 
+def _windows_set_suspended(pid: int, suspend: bool) -> bool:
+    """Freeze/resume a whole Windows process tree via NtSuspend/NtResume."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        ntdll = ctypes.WinDLL("ntdll", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL,
+                                         wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        # PROCESS_SUSPEND_RESUME (0x0800)
+        handle = kernel32.OpenProcess(0x0800, False, int(pid))
+        if not handle:
+            return False
+        try:
+            func = (ntdll.NtSuspendProcess if suspend
+                    else ntdll.NtResumeProcess)
+            func.argtypes = [wintypes.HANDLE]
+            func.restype = ctypes.c_long
+            return func(handle) == 0
+        finally:
+            kernel32.CloseHandle(handle)
+    except (OSError, AttributeError, TypeError, ValueError):
+        return False
+
+
 def _alive(pid: int) -> bool:
     if not isinstance(pid, int) or pid <= 0:
         return False
@@ -266,9 +294,16 @@ def _wait_stopped(pids: list[int], timeout: float = 2.0) -> bool:
 def pause(job_id: str) -> bool:
     """Freeze a running job (and its sandbox children) with SIGSTOP."""
     if os.name == "nt":
-        # Windows has no SIGSTOP, and os.kill on a non-console signal would
-        # terminate the process instead of pausing it.
-        return False
+        job = load(job_id)
+        if job is None:
+            return False
+        if job.get("status") == "paused":
+            return True
+        pid = job.get("pid", 0)
+        if not _alive(pid) or not _windows_set_suspended(pid, True):
+            return False
+        update(job_id, status="paused", paused_pids=[pid])
+        return True
     job = load(job_id)
     if job is None:
         return False
@@ -299,8 +334,9 @@ def resume(job_id: str) -> dict | None:
         return None
     if job.get("status") == "paused":
         if os.name == "nt":
-            # Pause is unsupported on Windows and never suspended the process;
-            # clear the stale state without sending SIGCONT.
+            pid = (job.get("paused_pids") or [job.get("pid", 0)])[0]
+            if _alive(pid) and not _windows_set_suspended(pid, False):
+                return None
             update(job_id, status="running", paused_pids=[])
             return load(job_id)
         pids = [p for p in (job.get("paused_pids") or [job.get("pid", 0)])
@@ -419,12 +455,15 @@ def stop(job_id: str) -> bool:
     if not _alive(pid):
         update(job_id, status="stopped", paused_pids=[])
         return True
-    if job.get("status") == "paused" and os.name != "nt":
-        for target in (job.get("paused_pids") or [pid]):
-            try:
-                os.kill(target, signal.SIGCONT)
-            except OSError:
-                pass
+    if job.get("status") == "paused":
+        if os.name == "nt":
+            _windows_set_suspended(pid, False)
+        else:
+            for target in (job.get("paused_pids") or [pid]):
+                try:
+                    os.kill(target, signal.SIGCONT)
+                except OSError:
+                    pass
     pids = _signal_tree(pid, signal.SIGTERM)
     deadline = time.time() + 5
     while time.time() < deadline:

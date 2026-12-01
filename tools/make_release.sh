@@ -8,8 +8,9 @@
 #   dist/TorrentGuard-<version>-steamos.tar.gz       same tree, manual install
 #   dist/TorrentGuard-<version>-windows-source.zip   source installer + build kit
 #
-# The Windows .exe cannot be produced on Linux; use packaging/windows/build.ps1
-# on a Windows host (PyInstaller + Inno Setup). The zip is not a tested .exe.
+# For the tested portable .exe, use tools/make_windows_exe.sh on Linux with
+# Wine or packaging/windows/build.ps1 on a Windows host. This script still
+# produces the source/build kit.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -25,7 +26,7 @@ mkdir -p "$APP" "$DIST"
 copy_app() {
     local dest="$1"
     mkdir -p "$dest"
-    for item in TorrentGuard.py torrentguard bin assets tools install.sh \
+    for item in TorrentGuard.py TorrentGuardCLI.py torrentguard bin assets tools install.sh \
                 TorrentGuard.desktop.in README.md LICENSE docs/VERIFIED.md; do
         cp -a "$ROOT/$item" "$dest/"
     done
@@ -93,7 +94,7 @@ chmod 755 "$RUN"
 WIN="$STAGE/TorrentGuard-$VERSION-windows"
 mkdir -p "$WIN/app" "$WIN/packaging/windows"
 WAPP="$WIN/app"
-for item in TorrentGuard.py torrentguard assets; do
+for item in TorrentGuard.py TorrentGuardCLI.py torrentguard assets; do
     cp -a "$ROOT/$item" "$WAPP/"
 done
 find "$WAPP" -name __pycache__ -type d -prune -exec rm -rf {} +

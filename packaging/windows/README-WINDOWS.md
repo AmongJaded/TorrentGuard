@@ -1,27 +1,25 @@
 # TorrentGuard on Windows
 
-Two Windows artifacts are produced:
+The Windows artifacts are `TorrentGuard-0.1.0-windows-portable.zip` and
+`TorrentGuard-0.1.0-windows-setup.exe`, tested under Wine. The zip contains:
 
-- `TorrentGuard-0.1.0-windows-portable.zip` — **tested under Wine**, bundles
-  Python 3.14 + Tk and the application. Extract it and run
-  `run-torrentguard.cmd`.
-- `TorrentGuard-0.1.0-windows-source.zip` — source installer/build kit for a
-  Windows host. `packaging/windows/build.ps1` creates an optional PyInstaller
-  `.exe` and Inno Setup installer.
+- `TorrentGuard.exe` — windowed PyInstaller application, no Python install
+  needed. Double-click it.
+- `tgcli.exe` — console build for the same CLI commands.
+- `_internal/vendor/clamav-win` — official Windows ClamAV engine and initial
+  database; `freshclam` updates definitions automatically.
 
-## Portable use
+The source/build kit (`TorrentGuard-0.1.0-windows-source.zip`) runs
+`packaging/windows/build.ps1` on Windows with Python 3.11+, PyInstaller and
+Inno Setup 6 or 7.
 
-Extract the zip, then double-click `run-torrentguard.cmd`. Downloads and
-settings go under `%USERPROFILE%`.
+## Windows features
 
-## Platform limits
+Working: GUI, torrent parsing, download engine, safe mode, resume, detached
+jobs, type/structure scanning, full ClamAV content scanning, ClamAV update,
+VPN interface detection/binding, sharing and native pause/resume.
 
-The download engine, torrent parsing, GUI and type/structure scanning are
-ported. These remain Linux-only and are disabled on Windows:
-
-- ClamAV content scanning (no Windows ClamAV binary is bundled)
-- VPN interface binding
-- bubblewrap sandbox / non-root upload user
-- Linux listening-socket audit and sharing
-
-Do not treat the Windows build as feature-identical to the SteamOS build.
+Not equivalent to the Linux security boundary: there is no bubblewrap or
+AppContainer filesystem sandbox and no separate upload Unix user. Sharing and
+downloads run as your Windows user in separate processes. The Linux
+listening-socket proof is replaced by the Windows TCP owner table.

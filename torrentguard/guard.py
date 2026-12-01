@@ -91,7 +91,7 @@ class Policy:
             return quarter
         try:
             load = os.getloadavg()[0]
-        except OSError:
+        except (OSError, AttributeError):
             return quarter
         # Playing a game / rendering: leave the machine alone.
         if load >= cpus * 0.45:
@@ -119,9 +119,13 @@ class Verdict:
     type_warning: bool = False         # executable/script type, ClamAV clean
     advisory: bool = False             # keygen/PUA/HackTool signature, not malware
 
+    @property
+    def risk_label(self) -> str:
+        return {0: "safe", 1: "caution", 2: "danger"}[self.risk]
+
     def to_dict(self) -> dict:
         d = asdict(self)
-        d["risk_label"] = {0: "safe", 1: "caution", 2: "danger"}[self.risk]
+        d["risk_label"] = self.risk_label
         return d
 
 
@@ -222,6 +226,8 @@ _CLAM_CANDIDATES = (
     "/usr/bin/clamscan",
     "/usr/local/bin/clamscan",
     "/var/lib/flatpak/exports/bin/clamscan",
+    r"C:\Program Files\ClamAV\clamscan.exe",
+    r"C:\Program Files (x86)\ClamAV\clamscan.exe",
 )
 
 
@@ -244,7 +250,9 @@ def find_clamscan() -> str | None:
     # a copy extracted by tools/install_clamav.sh (Arch package layout first)
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     for rel in (("vendor", "clamav", "usr", "bin", "clamscan"),
-                ("vendor", "clamav", "bin", "clamscan")):
+                ("vendor", "clamav", "bin", "clamscan"),
+                ("vendor", "clamav-win", "clamscan.exe"),
+                ("vendor", "clamav", "win64", "clamscan.exe")):
         vendored = os.path.join(here, *rel)
         if os.path.isfile(vendored) and os.access(vendored, os.X_OK):
             return vendored
@@ -252,14 +260,26 @@ def find_clamscan() -> str | None:
 
 
 def vendored_root(clamscan_path: str) -> str | None:
-    """Return vendor/clamav when the binary is our extracted copy."""
+    """Return the vendored ClamAV root containing this binary, if any."""
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    root = os.path.join(here, "vendor", "clamav")
-    try:
-        if os.path.commonpath([root, os.path.abspath(clamscan_path)]) == root:
-            return root
-    except ValueError:
-        return None
+    target = os.path.normcase(os.path.abspath(clamscan_path))
+    for name in ("clamav", "clamav-win"):
+        root = os.path.join(here, "vendor", name)
+        try:
+            if os.path.commonpath(
+                    [os.path.normcase(root), target]) == os.path.normcase(root):
+                return root
+        except ValueError:
+            continue
+    return None
+
+
+def clamav_certs_dir(root: str) -> str | None:
+    """Certificate directory for a vendored ClamAV tree (Unix or Windows)."""
+    for rel in (("etc", "clamav", "certs"), ("certs",)):
+        candidate = os.path.join(root, *rel)
+        if os.path.isdir(candidate):
+            return candidate
     return None
 
 
@@ -274,8 +294,8 @@ def _clamav_command(clamscan: str, max_file_mb: int = 512) -> list[str]:
     vendored = vendored_root(clamscan)
     env_db = None
     if vendored is not None:
-        certs = os.path.join(vendored, "etc", "clamav", "certs")
-        if os.path.isdir(certs):
+        certs = clamav_certs_dir(vendored)
+        if certs:
             cmd.append("--cvdcertsdir=" + certs)
         env_db = os.path.join(vendored, "db")
     db = os.environ.get("TORRENTGUARD_CLAMDB") or env_db
@@ -301,7 +321,7 @@ def _definitions_allow_safe() -> bool:
 def _clamav_env(clamscan: str) -> dict:
     env = dict(os.environ)
     vendored = vendored_root(clamscan)
-    if vendored is not None:
+    if vendored is not None and os.name != "nt":
         lib = os.path.join(vendored, "usr", "lib")
         env["LD_LIBRARY_PATH"] = lib + (
             ":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
@@ -317,6 +337,10 @@ def clamav_scan_paths(paths: list[str], clamscan: str, timeout: float,
     one `clamscan` call for the whole download instead of one per file.
     """
     results: dict[str, str] = {}
+    if os.name == "nt":
+        # Windows command lines are limited to 32K characters; long torrent
+        # paths add up quickly, so use smaller ClamAV batches there.
+        chunk = min(chunk, 16)
     for start in range(0, len(paths), chunk):
         batch = paths[start:start + chunk]
         cmd = _clamav_command(clamscan, max_file_mb) + batch

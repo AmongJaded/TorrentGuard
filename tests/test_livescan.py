@@ -68,6 +68,7 @@ exit 0
         self.assertIn("bad.bin", verdicts)
         self.assertIn("clean.bin", verdicts)
         self.assertEqual(verdicts["bad.bin"].risk, 2)
+        self.assertEqual(scanner.errors, [])
         self.assertFalse(os.path.exists(self.bad))
         self.assertTrue(os.path.exists(self.clean))
 

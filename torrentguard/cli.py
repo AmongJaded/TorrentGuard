@@ -1169,14 +1169,22 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                              else os.path.expanduser("~")).free
     checks.append(("disk space", free > 2 << 30, human(free)))
     from .sandbox import bwrap_available
-    checks.append(("sandbox (sharing)", bwrap_available(),
-                   "bubblewrap" if bwrap_available() else "bwrap missing — "
-                   "sharing will run without isolation"))
+    if os.name == "nt":
+        checks.append(("sandbox (sharing)", False,
+                       "Windows: no filesystem sandbox; seeder runs as you"))
+    else:
+        checks.append(("sandbox (sharing)", bwrap_available(),
+                       "bubblewrap" if bwrap_available() else "bwrap missing — "
+                       "sharing will run without isolation"))
     upload_info = upload_user.detect()
-    checks.append(("upload user", upload_info["available"],
-                   (f"{upload_info['user']} (uid {upload_info['uid']})"
-                    if upload_info["available"]
-                    else "optional: run tools/install_upload_user.sh with sudo")))
+    if os.name == "nt":
+        checks.append(("upload user", False,
+                       "Windows: seeder runs as the current user"))
+    else:
+        checks.append(("upload user", upload_info["available"],
+                       (f"{upload_info['user']} (uid {upload_info['uid']})"
+                        if upload_info["available"]
+                        else "optional: run tools/install_upload_user.sh with sudo")))
     checks.append(("no listener", not netshield.our_listening_sockets(), ""))
     checks.append(("upload", True, "off by default; opt in per torrent "
                    "(Share in the main window, or `torrentguard seed`)"))

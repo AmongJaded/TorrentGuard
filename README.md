@@ -5,14 +5,18 @@ unless you explicitly share one specific torrent, opens
 **no network port**, verifies every block cryptographically, and inspects what
 it downloaded before you can run anything.
 
-It is written from scratch in plain Python (standard library only). There is
-no libtorrent, no bundled binary, no third-party dependency to trust: the
-application code is **13,366 lines of Python** you can read.
+It is written from scratch in plain Python. The application uses only the
+standard library; the optional bundled ClamAV engine is a separate
+GPL-2.0-licensed component, not a hidden application dependency. There is no
+libtorrent and no third-party Python package to trust: the application code is
+**13,715 lines of Python** you can read.
 
-> **Windows note:** Windows currently gets only the **file-type and structure
-> checks**. ClamAV content scanning, VPN interface binding, and the upload
-> sandbox work only on Linux/SteamOS. The Windows build is tested under Wine,
-> not on native Windows.
+> **Windows note:** the Windows build includes the GUI, download engine,
+> type/structure checks, bundled ClamAV content scanning with freshclam,
+> VPN interface detection/binding, sharing and detached jobs. It does **not**
+> have a bubblewrap/AppContainer filesystem sandbox; sharing and downloads run
+> as your Windows user in separate processes. The portable build is tested
+> under Wine, not on native Windows.
 
 **Download:** [TorrentGuard v0.1](https://github.com/AmongJaded/TorrentGuard/releases/tag/v0.1) — SteamOS/Steam Deck: `.run`; other Linux: AppImage or Flatpak; Windows: portable `.zip`.
 
@@ -490,19 +494,22 @@ detached download.
 
 ### Windows
 
-Two artifacts:
-
-- `TorrentGuard-0.1.0-windows-portable.zip` — **tested under Wine**, with
-  bundled Python 3.14 + Tk. Extract and run `run-torrentguard.cmd`.
+- `TorrentGuard-0.1.0-windows-portable.zip` — **tested under Wine**. Extract
+  and double-click `TorrentGuard.exe` (no Python install needed); a
+  `tgcli.exe` console build is included. Bundles Python 3.14 + Tk and the
+  official Windows ClamAV engine/database.
+- `TorrentGuard-0.1.0-windows-setup.exe` — Inno Setup installer built from
+  the same tree (current-user install, shortcuts, uninstaller).
 - `TorrentGuard-0.1.0-windows-source.zip` — source installer/build kit for a
-  Windows host (`packaging/windows/build.ps1` creates an optional PyInstaller
-  `.exe` and Inno Setup installer).
+  Windows host (`packaging/windows/build.ps1` creates both `.exe`s and the
+  Inno Setup installer).
 
-Windows runs the GUI, download engine, torrent parsing and type/structure
-scanning. ClamAV content scanning, VPN interface binding, bubblewrap/upload
-user isolation and the Linux listening-socket audit are not available there;
-see `packaging/windows/README-WINDOWS.md`. It is not feature-identical to the
-SteamOS build.
+Windows runs the GUI, download engine, torrent parsing, type/structure and
+full ClamAV content scanning, VPN interface detection/binding, sharing and
+detached jobs. The bubblewrap/upload-user filesystem boundary is Linux-only;
+the Windows build runs those tasks as the current user in separate processes.
+The portable build is tested under Wine, not native Windows; see
+`packaging/windows/README-WINDOWS.md`.
 
 ## ClamAV (included, no root needed)
 
@@ -591,7 +598,7 @@ The engine's invariants are enforced in code, not just documented:
 python3 -m unittest discover -s tests -v
 ```
 
-307 tests, hermetic by default: they build real `.torrent` files, run a real
+311 tests, hermetic by default: they build real `.torrent` files, run a real
 seeder over loopback, and assert byte-exact downloads, zero uploads, quarantine
 behaviour, hostile-metadata rejection, tracker parsing (against local HTTP and
 UDP trackers) and interface/VPN detection. No network access is needed.

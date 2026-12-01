@@ -111,6 +111,12 @@ class TestScanFile(unittest.TestCase):
         v = scan_file(path, "tool.bin", Policy())
         self.assertEqual(v.risk, int(Risk.DANGER))
 
+    def test_verdict_has_a_risk_label(self):
+        path = write(os.path.join(self.tmp, "a.txt"), b"hello")
+        verdict = scan_file(path, "a.txt", Policy())
+        self.assertEqual(verdict.risk_label, "safe")
+        self.assertEqual(verdict.to_dict()["risk_label"], "safe")
+
     def test_hash_recorded(self):
         path = write(os.path.join(self.tmp, "a.bin"), b"hello")
         v = scan_file(path, "a.bin", Policy())

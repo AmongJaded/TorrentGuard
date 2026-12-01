@@ -1,8 +1,9 @@
 <#
 Build a standalone TorrentGuard Windows app with PyInstaller, then an Inno
 Setup installer. Run on Windows 10/11 with Python 3.11+ and Inno Setup 6.
-The Linux host cannot produce or verify a Windows .exe; this script is the
-reproducible recipe for a Windows build machine.
+The Linux host can also cross-build a tested portable .exe with
+tools/make_windows_exe.sh (Wine + PyInstaller). This script is the native
+Windows build recipe.
 
   powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 #>
@@ -19,14 +20,32 @@ $py = Join-Path $Root ".build-venv\Scripts\python.exe"
 & $py -m pip install --upgrade pip pyinstaller
 if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 
+$dataArgs = @("--add-data", "assets;assets")
+$winClam = Join-Path $Root "vendor\clamav-win"
+if (Test-Path $winClam) {
+    $dataArgs += @("--add-data", "vendor\clamav-win;vendor\clamav-win")
+}
 & $py -m PyInstaller --noconfirm --clean --windowed --name TorrentGuard `
-  --add-data "assets;assets" `
-  TorrentGuard.py
+  --distpath dist-gui --workpath build-gui `
+  @dataArgs TorrentGuard.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
+
+# Console entry point for `tgcli ...` commands (the GUI exe is windowed).
+& $py -m PyInstaller --noconfirm --clean --console --name tgcli `
+  --distpath dist-cli --workpath build-cli `
+  @dataArgs TorrentGuardCLI.py
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller console build failed" }
+Copy-Item "dist-cli\tgcli\tgcli.exe" "dist-gui\TorrentGuard\tgcli.exe"
+if (Test-Path "dist\TorrentGuard") { Remove-Item "dist\TorrentGuard" -Recurse -Force }
+Copy-Item "dist-gui\TorrentGuard" "dist\TorrentGuard" -Recurse
+Copy-Item "packaging\windows\run-torrentguard.cmd" "dist\TorrentGuard\run-torrentguard.cmd" -Force
+Copy-Item "packaging\windows\README-WINDOWS.md" "dist\TorrentGuard\README-WINDOWS.txt" -Force
 
 $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
 if (-not $iscc) {
     $candidates = @(
+      "$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe",
+      "C:\Program Files\Inno Setup 7\ISCC.exe",
       "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
       "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
     )

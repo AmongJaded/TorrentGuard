@@ -10,3 +10,7 @@ dist/
 
 packaging/appimage/runtime-x86_64
 packaging/windows/WinPython*.exe
+packaging/windows/clamav-win/
+packaging/windows/clamav-*.zip
+packaging/windows/clamav-*.zip.part
+packaging/windows/winpython-build/

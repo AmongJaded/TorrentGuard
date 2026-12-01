@@ -526,7 +526,7 @@ class AppState:
             argv += ["--workers", str(self.settings.scan_workers)]
         if not self.settings.scan_adaptive:
             argv.append("--no-adaptive")
-        if self.settings.sandbox_downloads:
+        if self.settings.sandbox_downloads and os.name != "nt":
             argv.append("--isolated")
         if self.settings.vpn_iface:
             argv += ["--vpn", self.settings.vpn_iface]
@@ -734,7 +734,9 @@ class AppState:
             argv += ["--share-bytes", str(share_bytes)]
         if self.settings.notify:
             argv.append("--notify")
-        if self.settings.sandbox_uploads:
+        # bubblewrap only exists on POSIX; Windows shares as the current user
+        # with the seeder's read-only, hash-checked file access.
+        if self.settings.sandbox_uploads and os.name != "nt":
             argv.append("--isolated")
         status = upload_user.status_path("seed")
         argv += ["--status-file", status]

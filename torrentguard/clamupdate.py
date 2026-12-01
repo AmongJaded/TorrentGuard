@@ -146,16 +146,22 @@ def find_freshclam(clamscan: str | None = None) -> str | None:
     if override and os.path.isfile(override) and os.access(override, os.X_OK):
         return override
     if clamscan:
-        sibling = os.path.join(os.path.dirname(clamscan), "freshclam")
-        if os.path.isfile(sibling) and os.access(sibling, os.X_OK):
-            return sibling
+        folder = os.path.dirname(clamscan)
+        for name in ("freshclam", "freshclam.exe"):
+            sibling = os.path.join(folder, name)
+            if os.path.isfile(sibling) and os.access(sibling, os.X_OK):
+                return sibling
         root = guard.vendored_root(clamscan)
         if root:
-            candidate = os.path.join(root, "usr", "bin", "freshclam")
-            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-                return candidate
-    for candidate in ("freshclam", "/usr/bin/freshclam",
-                      "/usr/local/bin/freshclam"):
+            for rel in (("usr", "bin", "freshclam"),
+                        ("freshclam.exe",)):
+                candidate = os.path.join(root, *rel)
+                if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                    return candidate
+    for candidate in ("freshclam", "freshclam.exe", "/usr/bin/freshclam",
+                      "/usr/local/bin/freshclam",
+                      r"C:\Program Files\ClamAV\freshclam.exe",
+                      r"C:\Program Files (x86)\ClamAV\freshclam.exe"):
         found = (candidate if os.path.isabs(candidate) else
                  shutil.which(candidate))
         if found and os.path.isfile(found) and os.access(found, os.X_OK):
@@ -172,8 +178,8 @@ def _write_config(freshclam: str | None = None) -> None:
         "CompressLocalDatabase no\n"
     )
     root = guard.vendored_root(freshclam) if freshclam else None
-    certs = os.path.join(root, "etc", "clamav", "certs") if root else ""
-    if certs and os.path.isdir(certs):
+    certs = guard.clamav_certs_dir(root) if root else None
+    if certs:
         config += f"CVDCertsDirectory {certs}\n"
     with open(_config_path(), "w", encoding="utf-8") as fh:
         fh.write(config)
@@ -184,11 +190,12 @@ def _environment(freshclam: str) -> dict:
     env = dict(os.environ)
     root = guard.vendored_root(freshclam)
     if root:
-        lib = os.path.join(root, "usr", "lib")
-        env["LD_LIBRARY_PATH"] = lib + (
-            ":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
-        certs = os.path.join(root, "etc", "clamav", "certs")
-        if os.path.isdir(certs):
+        if os.name != "nt":
+            lib = os.path.join(root, "usr", "lib")
+            env["LD_LIBRARY_PATH"] = lib + (
+                ":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+        certs = guard.clamav_certs_dir(root)
+        if certs:
             env["CVD_CERTS_DIR"] = certs
     return env
 
@@ -214,8 +221,8 @@ def update_once(*, clamscan: str | None = None,
                "--config-file=" + _config_path(),
                "--datadir=" + db_dir()]
         root = guard.vendored_root(freshclam)
-        certs = os.path.join(root, "etc", "clamav", "certs") if root else ""
-        if certs and os.path.isdir(certs):
+        certs = guard.clamav_certs_dir(root) if root else None
+        if certs:
             cmd.append("--cvdcertsdir=" + certs)
         try:
             result = subprocess.run(

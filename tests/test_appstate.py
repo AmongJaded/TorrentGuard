@@ -13,6 +13,7 @@ _os.environ.setdefault("TORRENTGUARD_DISABLE_CLAMAV", "1")
 
 from helpers import ExtPeer  # noqa: E402
 
+from torrentguard import appstate as appstate_mod  # noqa: E402
 from torrentguard import jobs as jobs_mod  # noqa: E402
 from torrentguard import metainfo, mktorrent  # noqa: E402
 from torrentguard.appstate import AppState, Phase, Settings, human  # noqa: E402
@@ -306,6 +307,16 @@ class TestStartJobs(IsolatedStateDir):
         self.assertEqual(self.spawned[-1]["kind"], "watch")
         self.assertIn("watch", self.spawned[-1]["argv"])
 
+    def test_windows_sharing_skips_bubblewrap(self):
+        state = AppState(Settings(download_dir=self.tmp,
+                                  sandbox_uploads=True))
+        _, raw, _ = build([(["a.mkv"], b"a" * 500)])
+        torrent = write_torrent(raw, self.tmp, "win.torrent")
+        with mock.patch.object(appstate_mod.os, "name", "nt"):
+            state.share_paths(torrent, self.tmp)
+        argv = self.spawned[-1]["argv"]
+        self.assertNotIn("--isolated", argv)
+
     def test_scan_folder_spawns_job(self):
         state = AppState(Settings(download_dir=self.tmp))
         job = state.scan_folder()
@@ -469,6 +480,19 @@ class TestCleanup(IsolatedStateDir):
         from torrentguard.appstate import download_totals
         job = {"size": 1000, "downloaded": 10, "percent": 0.0}
         self.assertEqual(download_totals(job), (10, 1000))
+
+class TestFrozenRuntime(unittest.TestCase):
+    def test_frozen_exe_reenters_through_entry_flags(self):
+        from torrentguard import runtime
+        import sys
+        with mock.patch.dict(os.environ, {}, clear=False), \
+                mock.patch.object(sys, "frozen", True, create=True):
+            os.environ.pop("TORRENTGUARD_SELF", None)
+            self.assertEqual(runtime.command("download", "x"),
+                             [sys.executable, "--tg-cli", "download", "x"])
+            self.assertEqual(runtime.command("--title", "x", notifier=True),
+                             [sys.executable, "--tg-notify", "--title", "x"])
+
 
 class TestDisplayHelpers(unittest.TestCase):
     def test_human(self):

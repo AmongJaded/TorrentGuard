@@ -30,10 +30,12 @@ Rebuild everything with `tools/make_all_builds.sh`.
 
 ## Windows limitations
 
-The portable Windows build runs the GUI, download engine, torrent parsing and
-type/structure scanning. ClamAV content scanning (no Windows engine bundled),
-VPN interface binding, bubblewrap/upload-user isolation and Linux socket audit
-are disabled. It is not feature-identical to the SteamOS build.
+The portable Windows build runs the GUI, download engine, torrent parsing,
+type/structure scanning, bundled ClamAV content scanning (with freshclam),
+VPN interface detection/binding, sharing and detached jobs. The
+bubblewrap/upload-user filesystem boundary is Linux-only; Windows tasks run
+as the current user in separate processes. This is what was tested under
+Wine, not native Windows.
 
 ## License
 

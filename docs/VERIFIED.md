@@ -6,11 +6,41 @@ the claims in the README can be checked, not just believed.
 
 Date: 2026-11-23.
 
-> **Post-release audit, 2026-12-01:** the current tree runs **307 tests with 0
+> **Post-release audit, 2026-12-01:** the current tree runs **311 tests with 0
 > failures**.  See the audit fixes in README/commit history; the historical
 > output below is kept as the original release evidence.
 
 ---
+
+## 0. Windows `.exe` build (Wine, 2026-12-01)
+
+The Windows build was cross-compiled on this Linux host with portable Wine +
+WinPython, using the real Windows PyInstaller. Artifacts:
+
+- `TorrentGuard-0.1.0-windows-portable.zip` — `TorrentGuard.exe`,
+  `tgcli.exe`, `_internal/vendor/clamav-win`, `LICENSE`
+- `TorrentGuard-0.1.0-windows-setup.exe` — Inno Setup 7 installer
+
+Executed evidence:
+
+```
+GUI OK: 94 widgets built and refreshed
+doctor: ClamAV engine ...clamscan.exe
+doctor: ClamAV self-test infected: Eicar-Test-Signature
+doctor: network default=enp6s0 vpn=none
+scan EICAR: danger 1, quarantined 1, content scan 1/1, ClamAV self-test ok
+detached download: status done, 100.0%, 20000 verified bytes
+sharing: Linux requester received 2/2 correct pieces from the Windows seeder
+installer: silent install rc 0; installed GUI selftest 94 widgets;
+           installed doctor found bundled ClamAV and EICAR
+```
+
+Windows media/VPN code was exercised against the same Wine host: adapter
+enumeration, default route, source-address binding, pause/resume, ClamAV
+download scan and quarantine. **Not native Windows**; this is a Wine test.
+The Windows build has no bubblewrap/AppContainer filesystem sandbox, so
+sharing/download subprocesses run as the current user (doctor shows this as
+`!!`). The Linux build keeps that boundary.
 
 ## 1. Unit + integration suite
 

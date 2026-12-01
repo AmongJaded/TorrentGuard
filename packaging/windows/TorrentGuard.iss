@@ -19,7 +19,8 @@ SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayName={#MyAppName}
 DisableProgramGroupPage=yes
-; SetupIconFile=..\..\assets\icon.ico
+SetupIconFile=..\..\assets\icon.ico
+LicenseFile=..\..\LICENSE
 
 [Files]
 Source: "..\..\dist\TorrentGuard\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
