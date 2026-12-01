@@ -96,6 +96,21 @@ jobs:
           & .\TorrentGuard\tgcli.exe jobs stop $job
           if ($LASTEXITCODE -ne 0) { throw "sandboxed stop failed" }
 
+      - name: Normal download smoke
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path normal-dl -Force | Out-Null
+          $port = 47891
+          $seeder = Start-Process -FilePath ".\TorrentGuard\tgcli.exe" -ArgumentList @("seed", ".\appc.torrent", "--share", ".\appc-share", "--listen", "$port", "--duration", "30", "--no-run-as", "--quiet") -PassThru -NoNewWindow
+          Start-Sleep -Seconds 3
+          & .\TorrentGuard\tgcli.exe download .\appc.torrent -d .\normal-dl --peer 127.0.0.1 $port --no-scan --yes --give-up-after 20
+          $code = $LASTEXITCODE
+          Write-Host "TG_NORMAL_DOWNLOAD_EXIT=$code"
+          try { Get-Content ".\normal-dl\demo" } catch { Write-Host "missing normal download" }
+          Stop-Process -Id $seeder.Id -Force -ErrorAction SilentlyContinue
+          if ($code -ne 0) { throw "normal download failed" }
+          if ((Get-Content ".\normal-dl\demo" -Raw) -ne "payload") { throw "wrong normal download" }
+
       - name: AppContainer download smoke (local-peer loopback can be blocked by Windows)
         continue-on-error: true
         shell: pwsh
@@ -114,6 +129,21 @@ jobs:
           Stop-Process -Id $seeder.Id -Force -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { throw "sandboxed download failed" }
           if ((Get-Content ".\appc-dl\demo" -Raw) -ne "payload") { throw "wrong sandboxed download" }
+
+      - name: Native installer smoke
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP "TorrentGuard-setup.exe"
+          Invoke-WebRequest -Uri "https://github.com/AmongJaded/TorrentGuard/releases/download/v0.1/TorrentGuard-0.1.0-windows-setup.exe" -OutFile $setup
+          $target = Join-Path $env:RUNNER_TEMP "tginstall"
+          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$target" -Wait -PassThru
+          Write-Host "TG_INSTALL_EXIT=$($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw "installer failed" }
+          $gui = (& (Join-Path $target "TorrentGuard.exe") --selftest 2>&1 | Out-String)
+          Write-Host $gui
+          if ($gui -notmatch "GUI OK") { throw "installed GUI failed" }
+          & (Join-Path $target "tgcli.exe") doctor
+          if ($LASTEXITCODE -ne 0) { throw "installed doctor failed" }
 
       - name: GUI selftest
         shell: pwsh
