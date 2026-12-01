@@ -33,10 +33,10 @@ Rebuild everything with `tools/make_all_builds.sh`.
 
 The portable Windows build runs the GUI, download engine, torrent parsing,
 type/structure scanning, bundled ClamAV content scanning (with freshclam),
-VPN interface detection/binding, sharing and detached jobs. The
-bubblewrap/upload-user filesystem boundary is Linux-only; Windows tasks run
-as the current user in separate processes. This is what was tested under
-Wine, not native Windows.
+VPN interface detection/binding, sharing and detached jobs. Isolated
+sharing/downloads use a native Windows AppContainer plus ACLs, with network
+capabilities and no home-directory access. This was tested under Wine and in
+a native Windows GitHub Actions runner.
 
 ## License
 

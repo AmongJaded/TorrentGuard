@@ -38,9 +38,10 @@ installer: silent install rc 0; installed GUI selftest 94 widgets;
 Windows media/VPN code was exercised against the same Wine host: adapter
 enumeration, default route, source-address binding, pause/resume, ClamAV
 download scan and quarantine. **Not native Windows**; this is a Wine test.
-The Windows build has no bubblewrap/AppContainer filesystem sandbox, so
-sharing/download subprocesses run as the current user (doctor shows this as
-`!!`). The Linux build keeps that boundary.
+The Windows build uses a native AppContainer + ACL sandbox (no separate Unix
+upload user). A native Windows GitHub Actions runner passed doctor, EICAR,
+sandboxed sharing, and GUI selftest; Wine also covered downloads and the
+installer. The Linux build keeps bubblewrap + the upload user.
 
 ## 1. Unit + integration suite
 

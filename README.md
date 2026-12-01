@@ -9,14 +9,14 @@ It is written from scratch in plain Python. The application uses only the
 standard library; the optional bundled ClamAV engine is a separate
 GPL-2.0-licensed component, not a hidden application dependency. There is no
 libtorrent and no third-party Python package to trust: the application code is
-**13,742 lines of Python** you can read.
+**14,246 lines of Python** you can read.
 
 > **Windows note:** the Windows build includes the GUI, download engine,
 > type/structure checks, bundled ClamAV content scanning with freshclam,
-> VPN interface detection/binding, sharing and detached jobs. It does **not**
-> have a bubblewrap/AppContainer filesystem sandbox; sharing and downloads run
-> as your Windows user in separate processes. The portable build is tested
-> under Wine, not on native Windows.
+> VPN interface detection/binding, sharing and detached jobs. Windows uses an
+> **AppContainer** filesystem sandbox for isolated shares/downloads (the Linux
+> build uses bubblewrap); there is no separate Unix upload user. The portable
+> build is tested under Wine and in a native Windows GitHub Actions runner.
 
 **Download:** [TorrentGuard v0.1](https://github.com/AmongJaded/TorrentGuard/releases/tag/v0.1) — SteamOS/Steam Deck: `.run`; other Linux: AppImage or Flatpak; Windows: portable `.zip`.
 
@@ -361,6 +361,7 @@ What the seeder does and does not do:
 | Limits | `--limit KiB/s`, `--share-bytes`, `--share-ratio`, one slot per peer, 8 peers by default |
 | Scheduling | `--only-on-ac`, `--night 23-7` |
 | Notifications | `notify-send` when a share target or a download job finishes |
+| Windows | AppContainer + ACL sandbox; no separate upload user |
 | Stop | the main window's **Stop**, or `torrentguard jobs stop <id>` |
 
 Sandboxed downloads use the same mechanism with the download folder writable:
@@ -506,9 +507,10 @@ detached download.
 
 Windows runs the GUI, download engine, torrent parsing, type/structure and
 full ClamAV content scanning, VPN interface detection/binding, sharing and
-detached jobs. The bubblewrap/upload-user filesystem boundary is Linux-only;
-the Windows build runs those tasks as the current user in separate processes.
-The portable build is tested under Wine, not native Windows; see
+detached jobs. Isolated sharing/downloads use a native **AppContainer** plus
+ACLs: the worker can see only the app, the named share/download folder, and
+its state directory. The Linux build additionally uses a separate upload
+user. Tested under Wine and on a native Windows runner; see
 `packaging/windows/README-WINDOWS.md`.
 
 ## ClamAV (included, no root needed)
