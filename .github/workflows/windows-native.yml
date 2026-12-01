@@ -76,6 +76,20 @@ jobs:
           & .\TorrentGuard\tgcli.exe seed .\appc.torrent --share .\appc-share --isolated --duration 5 --no-run-as --quiet
           if ($LASTEXITCODE -ne 0) { throw "sandboxed sharing failed" }
 
+      - name: AppContainer download smoke
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path appc-dl -Force | Out-Null
+          $port = 47890
+          $seeder = Start-Process -FilePath ".\TorrentGuard\tgcli.exe" -ArgumentList @("seed", ".\appc.torrent", "--share", ".\appc-share", "--listen", "$port", "--duration", "30", "--no-run-as", "--quiet") -PassThru -NoNewWindow
+          Start-Sleep -Seconds 3
+          $p = Start-Process -FilePath ".\TorrentGuard\tgcli.exe" -ArgumentList @("download", ".\appc.torrent", "-d", ".\appc-dl", "--peer", "127.0.0.1", "$port", "--no-scan", "--isolated", "--yes") -Wait -PassThru -NoNewWindow
+          Write-Host "TG_DOWNLOAD_EXIT=$($p.ExitCode)"
+          try { Get-Content ".\appc-dl\demo" } catch { Write-Host "missing download" }
+          Stop-Process -Id $seeder.Id -Force -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "sandboxed download failed" }
+          if ((Get-Content ".\appc-dl\demo" -Raw) -ne "payload") { throw "wrong sandboxed download" }
+
       - name: GUI selftest
         shell: pwsh
         run: |
