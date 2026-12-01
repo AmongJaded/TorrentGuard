@@ -61,6 +61,16 @@ jobs:
           $p = Start-Process -FilePath ".\TorrentGuard\tgcli.exe" -ArgumentList "scan", ".\eicar" -Wait -PassThru -NoNewWindow
           Write-Host "TG_SCAN_EXIT=$($p.ExitCode)"
           if ($p.ExitCode -ne 2) { throw "expected exit 2 for EICAR, got $($p.ExitCode)" }
+      - name: AppContainer sharing smoke
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path appc-share -Force | Out-Null
+          Set-Content -Path appc-share\demo -Value "payload" -NoNewline
+          & .\TorrentGuard\tgcli.exe create .\appc-share\demo -o .\appc.torrent
+          if ($LASTEXITCODE -ne 0) { throw "create failed" }
+          & .\TorrentGuard\tgcli.exe seed .\appc.torrent --share .\appc-share --isolated --duration 5 --no-run-as --quiet
+          if ($LASTEXITCODE -ne 0) { throw "sandboxed sharing failed" }
+
       - name: GUI selftest
         shell: pwsh
         run: |

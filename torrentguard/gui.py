@@ -15,7 +15,7 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from . import __version__, clamupdate, guard, netshield
+from . import __version__, clamupdate, guard, netshield, win_sandbox
 from .appstate import (AppState, Phase, context_action,
                        download_totals, human, human_time)
 from .theme import LABELS as THEME_LABELS, PALETTES
@@ -659,10 +659,14 @@ class TorrentGuardGUI:
         clam = guard.find_clamscan()
         bwrap = bool(shutil.which("bwrap"))
         if os.name == "nt":
-            sandbox_text, sandbox_state = "no fs sandbox", 1
-            sandbox_tip = ("Windows sharing runs as your user in a separate "
-                           "process; the Linux build adds a bubblewrap "
-                           "filesystem boundary.")
+            if win_sandbox.available():
+                sandbox_text, sandbox_state = "AppContainer", 0
+                sandbox_tip = ("Windows AppContainer sandbox: workers see only "
+                               "the granted share/download folders.")
+            else:
+                sandbox_text, sandbox_state = "no fs sandbox", 1
+                sandbox_tip = ("Windows sandbox is unavailable; sharing runs "
+                               "as your user in a separate process.")
         else:
             sandbox_text, sandbox_state = (
                 "sandboxed" if bwrap else "unsandboxed",
@@ -2377,8 +2381,17 @@ class SettingsWindow(tk.Toplevel):
         self.sandbox_ul_cb.grid(row=3, column=0, columnspan=3, sticky="w",
                                 pady=(6, 0))
         if os.name == "nt":
-            self.sandbox_dl_cb.configure(state="disabled")
-            self.sandbox_ul_cb.configure(state="disabled")
+            sandbox_ok = win_sandbox.available()
+            if sandbox_ok:
+                self.sandbox_dl_cb.configure(
+                    text="Sandbox downloads (Windows AppContainer: only the "
+                         "download folder is writable)")
+                self.sandbox_ul_cb.configure(
+                    text="Sandbox uploads (Windows AppContainer: only the "
+                         "shared folder is visible, read-only)")
+            else:
+                self.sandbox_dl_cb.configure(state="disabled")
+                self.sandbox_ul_cb.configure(state="disabled")
         self.notify_var = tk.BooleanVar(value=s.notify)
         ttk.Checkbutton(tab, text="Desktop notifications when a job finishes",
                         variable=self.notify_var,

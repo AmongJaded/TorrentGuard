@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from . import runtime, config as config_mod
-from . import jobs, magnet, metainfo, netshield, upload_user
+from . import jobs, magnet, metainfo, netshield, upload_user, win_sandbox
 from .metainfo import MetaInfo
 from .signatures import Risk
 
@@ -526,7 +526,8 @@ class AppState:
             argv += ["--workers", str(self.settings.scan_workers)]
         if not self.settings.scan_adaptive:
             argv.append("--no-adaptive")
-        if self.settings.sandbox_downloads and os.name != "nt":
+        if self.settings.sandbox_downloads and (
+                os.name != "nt" or win_sandbox.available()):
             argv.append("--isolated")
         if self.settings.vpn_iface:
             argv += ["--vpn", self.settings.vpn_iface]
@@ -736,7 +737,8 @@ class AppState:
             argv.append("--notify")
         # bubblewrap only exists on POSIX; Windows shares as the current user
         # with the seeder's read-only, hash-checked file access.
-        if self.settings.sandbox_uploads and os.name != "nt":
+        if self.settings.sandbox_uploads and (
+                os.name != "nt" or win_sandbox.available()):
             argv.append("--isolated")
         status = upload_user.status_path("seed")
         argv += ["--status-file", status]

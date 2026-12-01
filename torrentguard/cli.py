@@ -378,6 +378,21 @@ def _run_isolated_download(args: argparse.Namespace) -> int:
     ro_files: list[str] = []
     if os.path.isfile(args.source):
         ro_files.append(os.path.abspath(args.source))
+    if os.name == "nt":
+        from . import win_sandbox
+        if not win_sandbox.available():
+            print(f"{PROG}: --isolated needs Windows AppContainer support",
+                  file=sys.stderr)
+            return 1
+        try:
+            print("  sandbox: Windows AppContainer; only the download folder, "
+                  "state and app are visible", file=sys.stderr)
+            return win_sandbox.run(
+                inner, read_dirs=[download_dir], write_dirs=[state, download_dir],
+                read_files=ro_files, cwd=root)
+        except win_sandbox.SandboxError as exc:
+            print(f"{PROG}: Windows sandbox failed: {exc}", file=sys.stderr)
+            return 1
     # --clearenv would otherwise lose the job id and ClamAV settings, leaving
     # the parent job record at "running" until its PID disappears.
     extra_env = {"TORRENTGUARD_STATE_DIR": state}
@@ -1015,6 +1030,35 @@ def cmd_seed(args: argparse.Namespace) -> int:
         return _run_as_upload_user(run_as, torrent, share, args)
 
     isolated = args.isolated and not os.environ.get("TG_SANDBOXED")
+    if isolated and os.name == "nt":
+        from . import jobs as jobs_mod
+        from . import win_sandbox
+        if not win_sandbox.available():
+            print(f"{PROG}: --isolated needs Windows AppContainer support",
+                  file=sys.stderr)
+            return 1
+        state_dir = jobs_mod.state_dir()
+        tail = list(inner_tail)
+        status_path = ""
+        if args.status_file:
+            status_path = os.path.abspath(args.status_file)
+            if not status_path.startswith(state_dir + os.sep):
+                status_path = os.path.join(state_dir, "seed-status.json")
+                tail += ["--status-file", status_path]
+        if not status_path:
+            status_path = os.path.join(state_dir, "seed-status.json")
+            tail += ["--status-file", status_path]
+        inner = runtime.command("seed", *tail, "--sandboxed")
+        print("  sandbox: Windows AppContainer; only the share is readable",
+              file=sys.stderr)
+        try:
+            return win_sandbox.run(
+                inner, read_dirs=[share], write_dirs=[state_dir],
+                read_files=[torrent], cwd=os.path.dirname(
+                    os.path.dirname(os.path.abspath(__file__))))
+        except win_sandbox.SandboxError as exc:
+            print(f"{PROG}: Windows sandbox failed: {exc}", file=sys.stderr)
+            return 1
     if isolated:
         from .sandbox import build_bwrap_argv, bwrap_available
         if not bwrap_available():
@@ -1170,8 +1214,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     checks.append(("disk space", free > 2 << 30, human(free)))
     from .sandbox import bwrap_available
     if os.name == "nt":
-        checks.append(("sandbox (sharing)", False,
-                       "Windows: no filesystem sandbox; seeder runs as you"))
+        from . import win_sandbox
+        if win_sandbox.available():
+            checks.append(("sandbox (sharing)", True,
+                           "Windows AppContainer filesystem sandbox"))
+        else:
+            checks.append(("sandbox (sharing)", False,
+                           "Windows: AppContainer unavailable; seeder runs as you"))
     else:
         checks.append(("sandbox (sharing)", bwrap_available(),
                        "bubblewrap" if bwrap_available() else "bwrap missing — "
