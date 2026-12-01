@@ -162,12 +162,9 @@ def available() -> bool:
 def _parents(path: str) -> list[str]:
     out: list[str] = []
     current = os.path.dirname(os.path.abspath(path))
-    while current:
+    while current and current != os.path.dirname(current):
         out.append(current)
-        parent = os.path.dirname(current)
-        if parent == current:
-            break
-        current = parent
+        current = os.path.dirname(current)
     return out
 
 
