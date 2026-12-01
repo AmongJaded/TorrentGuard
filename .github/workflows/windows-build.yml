@@ -40,6 +40,7 @@ jobs:
           New-Item -ItemType Directory -Path appc-share -Force | Out-Null
           Set-Content -Path appc-share\demo -Value "payload" -NoNewline
           & .\\dist\\TorrentGuard\\tgcli.exe create .\\appc-share\\demo -o .\\appc.torrent
+          $env:TG_DEBUG = "1"
           & .\\dist\\TorrentGuard\\tgcli.exe seed .\\appc.torrent --share .\\appc-share --isolated --duration 5 --no-run-as --quiet
           if ($LASTEXITCODE -ne 0) { throw "AppContainer seed failed" }
       - name: Upload Windows build
