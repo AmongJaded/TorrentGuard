@@ -81,6 +81,21 @@ jobs:
           & .\TorrentGuard\tgcli.exe seed .\appc.torrent --share .\appc-share --isolated --duration 5 --no-run-as --quiet
           if ($LASTEXITCODE -ne 0) { throw "sandboxed sharing failed" }
 
+      - name: AppContainer pause/resume smoke
+        shell: pwsh
+        run: |
+          $out = & .\TorrentGuard\tgcli.exe seed .\appc.torrent --share .\appc-share --isolated --duration 30 --no-run-as --quiet --detach
+          $job = [regex]::Match(($out -join "`n"), 'job ([0-9a-f]{8,})').Groups[1].Value
+          Write-Host "TG_PAUSE_JOB=$job"
+          if (-not $job) { throw "no sandboxed job id" }
+          Start-Sleep -Seconds 2
+          & .\TorrentGuard\tgcli.exe jobs pause $job
+          if ($LASTEXITCODE -ne 0) { throw "sandboxed pause failed" }
+          & .\TorrentGuard\tgcli.exe jobs resume $job
+          if ($LASTEXITCODE -ne 0) { throw "sandboxed resume failed" }
+          & .\TorrentGuard\tgcli.exe jobs stop $job
+          if ($LASTEXITCODE -ne 0) { throw "sandboxed stop failed" }
+
       - name: AppContainer download smoke
         shell: pwsh
         run: |
