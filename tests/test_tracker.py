@@ -45,6 +45,7 @@ class TestParsePeers(unittest.TestCase):
     def test_private_and_bogus_dropped(self):
         blob = (bytes([192, 168, 1, 5, 0, 80])      # private
                 + bytes([127, 0, 0, 1, 0, 80])      # loopback
+                + bytes([100, 64, 0, 1, 0, 80])     # carrier-grade NAT
                 + bytes([1, 2, 3, 4, 0, 0])         # port 0
                 + bytes([5, 6, 7, 8, 0, 80]))       # good
         self.assertEqual(parse_peers(blob), [("5.6.7.8", 80)])

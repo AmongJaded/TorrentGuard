@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
 from dataclasses import asdict, fields
@@ -52,9 +53,24 @@ def apply_dict(settings: Any, data: dict[str, Any]) -> Any:
         current = getattr(settings, key)
         try:
             if isinstance(current, bool):
-                value = bool(value)
+                if isinstance(value, bool):
+                    pass
+                elif isinstance(value, str):
+                    text = value.strip().lower()
+                    if text in ("1", "true", "yes", "on"):
+                        value = True
+                    elif text in ("0", "false", "no", "off", ""):
+                        value = False
+                    else:
+                        continue
+                elif isinstance(value, (int, float)):
+                    value = bool(value)
+                else:
+                    continue
             elif isinstance(current, float):
                 value = float(value)
+                if not math.isfinite(value):
+                    continue
             elif isinstance(current, int):
                 value = int(value)
             elif current is None and isinstance(value, (int, float)):

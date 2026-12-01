@@ -1,12 +1,11 @@
 import os
-import stat
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from torrentguard import guard, livescan, metainfo
+from torrentguard import livescan, metainfo
 from torrentguard.guard import Policy
 
 
@@ -20,7 +19,6 @@ def write(path, data, mode=0o644):
 
 class TestCompletedFiles(unittest.TestCase):
     def test_file_completion_uses_all_overlapping_pieces(self):
-        root = tempfile.mkdtemp(prefix="tg-live-")
         payload = b"a" * 40_000
         raw = __import__("torrentguard.mktorrent", fromlist=["x"]).build_torrent(
             "live", [(["a.bin"], payload[:20_000]), (["b.bin"], payload[20_000:])],

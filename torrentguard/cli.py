@@ -208,6 +208,8 @@ def cmd_info(args: argparse.Namespace) -> int:
 def cmd_download(args: argparse.Namespace) -> int:
     from . import jobs
     job_id = os.environ.get("TG_JOB_ID", "")
+    if args.dry_run:
+        return _cmd_download(args)      # show the plan, start nothing
     if args.isolated and not os.environ.get("TG_SANDBOXED"):
         return _run_isolated_download(args)
     if args.detach and not job_id:
@@ -235,7 +237,9 @@ def cmd_download(args: argparse.Namespace) -> int:
 def _spawn_download(args: argparse.Namespace) -> int:
     """Start this download as a detached background job and return at once."""
     from . import jobs
-    argv = runtime.command("download", args.source)
+    source = (os.path.abspath(args.source)
+              if os.path.isfile(args.source) else args.source)
+    argv = runtime.command("download", source)
     argv += ["-d", os.path.abspath(os.path.expanduser(args.dir or DEFAULT_DIR))]
     if args.all:
         argv.append("--all")
@@ -264,11 +268,39 @@ def _spawn_download(args: argparse.Namespace) -> int:
             argv += ["--tracker", tracker_url]
     if args.peer:
         argv += ["--peer", str(args.peer[0]), str(args.peer[1])]
+    if args.clamav:
+        argv += ["--clamav", args.clamav]
+    if args.stop_after:
+        argv += ["--stop-after", str(args.stop_after)]
+    if args.no_resume:
+        argv.append("--no-resume")
+    if args.recheck:
+        argv.append("--recheck")
+    if args.give_up_after:
+        argv += ["--give-up-after", str(args.give_up_after)]
+    if args.announce_interval != 900:
+        argv += ["--announce-interval", str(args.announce_interval)]
+    if args.read_timeout != 90.0:
+        argv += ["--read-timeout", str(args.read_timeout)]
+    if args.max_file_mb:
+        argv += ["--max-file-mb", str(args.max_file_mb)]
+    if args.workers:
+        argv += ["--workers", str(args.workers)]
+    if args.no_adaptive:
+        argv.append("--no-adaptive")
+    if args.peer_min_kbps != 32.0:
+        argv += ["--peer-min-kbps", str(args.peer_min_kbps)]
+    if args.no_peer_churn:
+        argv.append("--no-peer-churn")
     argv += ["--yes", "--quiet"]
+    download_dir = os.path.abspath(os.path.expanduser(args.dir or DEFAULT_DIR))
     status_path = os.path.join(jobs.state_dir(), "jobs", "download-status.json")
     job = jobs.spawn(argv, kind="download",
                      label=os.path.basename(args.source.rstrip("/"))[:60],
-                     status_path=status_path)
+                     status_path=status_path,
+                     extra={"download_dir": download_dir,
+                            "source": source,
+                            "scan_after": not args.no_scan})
     print(f"  started in the background: job {job['id']}")
     print(f"  log: {job['log']}")
     print(f"  stop with: torrentguard jobs stop {job['id']}")
@@ -287,7 +319,8 @@ def _run_isolated_download(args: argparse.Namespace) -> int:
     state = jobs.state_dir()
     download_dir = os.path.abspath(os.path.expanduser(args.dir or DEFAULT_DIR))
     os.makedirs(download_dir, exist_ok=True)
-    inner = runtime.command("download", args.source,
+    source = os.path.abspath(args.source) if os.path.isfile(args.source) else args.source
+    inner = runtime.command("download", source,
              "-d", download_dir, "--sandboxed")
     if args.all:
         inner.append("--all")
@@ -314,6 +347,30 @@ def _run_isolated_download(args: argparse.Namespace) -> int:
         inner += ["--magnet-timeout", str(args.magnet_timeout)]
     if args.announce_port:
         inner += ["--announce-port", str(args.announce_port)]
+    if args.clamav:
+        inner += ["--clamav", args.clamav]
+    if args.stop_after:
+        inner += ["--stop-after", str(args.stop_after)]
+    if args.no_resume:
+        inner.append("--no-resume")
+    if args.recheck:
+        inner.append("--recheck")
+    if args.give_up_after:
+        inner += ["--give-up-after", str(args.give_up_after)]
+    if args.announce_interval != 900:
+        inner += ["--announce-interval", str(args.announce_interval)]
+    if args.read_timeout != 90.0:
+        inner += ["--read-timeout", str(args.read_timeout)]
+    if args.max_file_mb:
+        inner += ["--max-file-mb", str(args.max_file_mb)]
+    if args.workers:
+        inner += ["--workers", str(args.workers)]
+    if args.no_adaptive:
+        inner.append("--no-adaptive")
+    if args.peer_min_kbps != 32.0:
+        inner += ["--peer-min-kbps", str(args.peer_min_kbps)]
+    if args.no_peer_churn:
+        inner.append("--no-peer-churn")
     if args.yes:
         inner.append("--yes")
     if args.quiet:
@@ -321,8 +378,16 @@ def _run_isolated_download(args: argparse.Namespace) -> int:
     ro_files: list[str] = []
     if os.path.isfile(args.source):
         ro_files.append(os.path.abspath(args.source))
+    # --clearenv would otherwise lose the job id and ClamAV settings, leaving
+    # the parent job record at "running" until its PID disappears.
+    extra_env = {"TORRENTGUARD_STATE_DIR": state}
+    for key in ("TG_JOB_ID", "TG_NO_NOTIFY", "TORRENTGUARD_CLAMDB",
+                "TORRENTGUARD_FRESHCLAM", "TORRENTGUARD_DISABLE_CLAMAV"):
+        value = os.environ.get(key)
+        if value:
+            extra_env[key] = value
     argv = build_download_sandbox(download_dir, state, root, inner,
-                                  ro_files=ro_files)
+                                  ro_files=ro_files, extra_env=extra_env)
     print("  sandbox: only the download folder and app state are writable; "
           "the rest of your home is not visible", file=sys.stderr)
     os.execvp(argv[0], argv)
@@ -578,8 +643,9 @@ async def _run_with_limit(engine: Engine, printer: ProgressPrinter,
 
 def cmd_scan(args: argparse.Namespace) -> int:
     target = os.path.abspath(os.path.expanduser(args.path))
-    if not os.path.isdir(target):
-        print(f"{PROG}: not a directory: {target}", file=sys.stderr)
+    is_file = os.path.isfile(target)
+    if not os.path.isdir(target) and not is_file:
+        print(f"{PROG}: no such file or directory: {target}", file=sys.stderr)
         return 1
     policy = guard.Policy(quarantine_caution=args.quarantine_caution,
                           clamav=args.clamav or None,
@@ -613,9 +679,11 @@ def cmd_scan(args: argparse.Namespace) -> int:
             status="running",
         )
 
-    report = guard.scan_download(target, None, policy=policy,
-                                 progress=progress,
-                                 incremental=args.incremental)
+    scan_root = os.path.dirname(target) if is_file else target
+    report = guard.scan_download(
+        scan_root, None, policy=policy, progress=progress,
+        incremental=args.incremental and not is_file,
+        only_files=[target] if is_file else None)
     print(report.summary())
     if jobs_mod is not None:
         jobs_mod.update(
@@ -692,7 +760,10 @@ def cmd_verify(args: argparse.Namespace) -> int:
         from . import jobs as jobs_mod
     store = storage.Storage(meta, root, read_only=True)
     wanted = store.wanted_pieces()
-    total = len(wanted)
+    skipped = {index for index in wanted
+               if not store.piece_fully_selected(index)}
+    verifiable = [index for index in wanted if index not in skipped]
+    total = len(verifiable)
     state = {"last": 0.0}
 
     def progress(done: int, count: int) -> None:
@@ -707,10 +778,10 @@ def cmd_verify(args: argparse.Namespace) -> int:
                         pieces_done=done, pieces_total=count)
 
     try:
-        verified = store.recheck(progress=progress)
+        verified = store.recheck(candidates=verifiable, progress=progress)
     finally:
         store.close()
-    missing = set(wanted) - verified
+    missing = set(verifiable) - verified
     files = []
     for entry in meta.files:
         if not entry.selected or entry.length == 0:
@@ -718,9 +789,10 @@ def cmd_verify(args: argparse.Namespace) -> int:
         first = entry.offset // meta.piece_length
         last = (entry.offset + entry.length - 1) // meta.piece_length
         cover = [i for i in range(first, last + 1) if i in wanted]
-        bad = [i for i in cover if i not in verified]
+        bad = [i for i in cover if i not in verified and i not in skipped]
         files.append({"path": entry.relpath, "pieces": len(cover),
-                      "missing": len(bad)})
+                      "missing": len(bad),
+                      "skipped": len([i for i in cover if i in skipped])})
     ok_files = sum(1 for f in files if f["missing"] == 0)
     report_dir = os.path.join(root, guard.REPORT_DIRNAME)
     os.makedirs(report_dir, mode=0o700, exist_ok=True)
@@ -729,14 +801,18 @@ def cmd_verify(args: argparse.Namespace) -> int:
     try:
         with open(report_path, "w", encoding="utf-8") as fh:
             json.dump({"torrent": meta.name, "root": root,
-                       "pieces_total": total, "pieces_ok": len(verified),
+                       "pieces_total": len(wanted), "pieces_ok": len(verified),
                        "pieces_missing": sorted(missing),
+                       "pieces_skipped": sorted(skipped),
                        "files": files}, fh, indent=2)
         os.chmod(report_path, 0o600)
     except OSError:
         report_path = ""
     print(f"  verified {ok_files}/{len(files)} file(s), "
           f"{len(verified)}/{total} piece(s)")
+    if skipped:
+        print(f"  skipped {len(skipped)} piece(s) that overlap unselected "
+              "files (they were never written, so they cannot be re-hashed)")
     for item in files:
         if item["missing"]:
             print(f"  MISSING {item['path']} ({item['missing']} piece(s))")
@@ -746,8 +822,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
         jobs_mod.update(
             job_id, percent=100.0,
             total_files=len(files), verified_files=ok_files,
-            missing_pieces=len(missing), report=report_path,
-            pieces=f"{len(verified)}/{total}",
+            missing_pieces=len(missing), skipped_pieces=len(skipped),
+            report=report_path, pieces=f"{len(verified)}/{total}",
         )
         if missing:
             from .notify import notify
@@ -862,7 +938,8 @@ def cmd_seed(args: argparse.Namespace) -> int:
         if run_as is None and not args.no_run_as:
             info = upload_user.detect()
             run_as = info["user"] if info["available"] else ""
-        status = args.status_file or upload_user.status_path("seed")
+        status = (os.path.abspath(args.status_file) if args.status_file
+                  else upload_user.status_path("seed"))
         argv = runtime.command("seed", torrent,
                 "--share", share, "--slots", str(args.slots),
                 "--limit", str(args.limit), "--duration", str(args.duration),
@@ -884,19 +961,19 @@ def cmd_seed(args: argparse.Namespace) -> int:
             argv += ["--night", args.night]
         if args.notify:
             argv.append("--notify")
-        if args.run_as:
-            argv += ["--run-as", args.run_as]
-        if args.no_run_as:
-            argv.append("--no-run-as")
+        if args.isolated:
+            argv.append("--isolated")
         if args.peer:
             argv += ["--peer", str(args.peer[0]), str(args.peer[1])]
         if args.allow_partial:
             argv.append("--allow-partial")
         if args.quiet:
             argv.append("--quiet")
-        job = jobs_mod.spawn(argv, kind="seed",
-                             label=os.path.basename(share.rstrip("/"))[:60],
-                             status_path=os.path.abspath(status))
+        job = jobs_mod.spawn(
+            argv, kind="seed",
+            label=os.path.basename(share.rstrip("/"))[:60],
+            status_path=os.path.abspath(status),
+            extra={"download_dir": share, "source": torrent})
         print(f"  sharing in the background: job {job['id']}")
         print(f"  log: {job['log']}")
         print(f"  stop with: torrentguard jobs stop {job['id']}")
@@ -992,7 +1069,8 @@ def cmd_jobs(args: argparse.Namespace) -> int:
             job = (jobs.resume if args.action == "resume"
                    else jobs.restart)(args.job_id)
             ok = job is not None
-            print(f"  {args.action}d: {args.job_id}" if ok
+            past = "resumed" if args.action == "resume" else "restarted"
+            print(f"  {past}: {args.job_id}" if ok
                   else f"  cannot {args.action}: {args.job_id}")
         return 0 if ok else 1
     entries = jobs.list_jobs(active_only=not getattr(args, "all", False))
@@ -1002,20 +1080,21 @@ def cmd_jobs(args: argparse.Namespace) -> int:
         return 0
     print(f"  {'id':10} {'kind':8} {'status':8} {'peers':5} {'up':>9}  label")
     for job in entries:
-        uploaded = job.get("uploaded", 0)
+        uploaded = job.get("uploaded", 0) or 0
         print(f"  {job['id']:10} {job.get('kind', '?'):8} "
               f"{job.get('status', '?'):8} {str(job.get('peers', '-')):5} "
               f"{uploaded:>9}  {job.get('label', '')[:40]}")
         if job.get("percent") is not None:
-            print(f"             {job['percent']}%  {job.get('rate', 0) / 1024:.0f} KiB/s"
-                  f"  {job.get('downloaded', 0) / 1048576:.1f} MiB")
+            rate = (job.get("rate") or 0) / 1024
+            downloaded = (job.get("downloaded") or 0) / 1048576
+            print(f"             {job['percent']}%  {rate:.0f} KiB/s"
+                  f"  {downloaded:.1f} MiB")
     return 0
 
 
 def _run_as_upload_user(user: str, torrent: str, share: str,
                         args: argparse.Namespace) -> int:
     """Launch the seeder as a separate Unix user inside bubblewrap."""
-    from . import jobs
     from .sandbox import SANDBOX_SHARE, build_bwrap_argv
     info = upload_user.detect(user)
     if not info["available"]:
@@ -1120,18 +1199,24 @@ def cmd_create(args: argparse.Namespace) -> int:
     if not os.path.exists(src):
         print(f"{PROG}: no such path: {src}", file=sys.stderr)
         return 1
-    if os.path.isdir(src):
-        data = mktorrent.build_from_directory(src, announce=args.announce)
-        name = os.path.basename(src.rstrip(os.sep))
-    else:
-        with open(src, "rb") as fh:
-            payload = fh.read()
-        name = os.path.basename(src)
-        data = mktorrent.build_torrent(name, [([name], payload)],
-                                       announce=args.announce)
+    try:
+        if os.path.isdir(src):
+            data = mktorrent.build_from_directory(src, announce=args.announce)
+            name = os.path.basename(src.rstrip(os.sep))
+        else:
+            data = mktorrent.build_from_file(src, announce=args.announce)
+            name = os.path.basename(src)
+    except (OSError, ValueError) as exc:
+        print(f"{PROG}: cannot build torrent: {exc}", file=sys.stderr)
+        return 1
     out = args.out or (name + ".torrent")
-    with open(out, "wb") as fh:
-        fh.write(data)
+    try:
+        with open(out, "wb") as fh:
+            fh.write(data)
+        os.chmod(out, 0o600)
+    except OSError as exc:
+        print(f"{PROG}: cannot write {out}: {exc}", file=sys.stderr)
+        return 1
     print(f"  wrote {out} ({len(data)} bytes)")
     return 0
 
@@ -1227,10 +1312,9 @@ def build_parser() -> argparse.ArgumentParser:
                            "grace period when the swarm is full (default 32)")
     p_dl.add_argument("--no-peer-churn", action="store_true",
                       help="never evict slow/idle peers")
-    p_dl.add_argument("--resume-state", default=None, help=argparse.SUPPRESS)
     p_dl.set_defaults(func=cmd_download)
 
-    p_scan = sub.add_parser("scan", help="scan a directory for dangerous files")
+    p_scan = sub.add_parser("scan", help="scan a file or directory for dangerous files")
     p_scan.add_argument("path")
     p_scan.add_argument("--quarantine-caution", action="store_true")
     p_scan.add_argument("--clamav", default=None)
@@ -1352,7 +1436,7 @@ def main(argv: Iterable[str] | None = None) -> int:
                 notify("TorrentGuard", f"{label}: stopped (exit {code})",
                        path=folder, label="Open folder")
         return code
-    except (TorrentError, EngineError) as exc:
+    except (TorrentError, EngineError, OSError) as exc:
         print(f"\n{PROG}: {exc}", file=sys.stderr)
         if job_id:
             from . import jobs as _jobs

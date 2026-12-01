@@ -24,7 +24,7 @@ import random
 import string
 import struct
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from . import bencode, metainfo, tracker, wire
 from .metainfo import MagnetInfo, MetaInfo, TorrentError
@@ -193,7 +193,8 @@ class MetadataFetcher:
                     mapping = header.get(b"m")
                     if isinstance(mapping, dict):
                         raw_id = mapping.get(UT_METADATA.encode())
-                        if isinstance(raw_id, int) and 0 <= raw_id <= 255:
+                        if (isinstance(raw_id, int)
+                                and 1 <= raw_id <= 255):  # 0 is the handshake id
                             their_ut_metadata = raw_id
                     if their_ut_metadata is None:
                         return _PeerResult(False, reason="peer has no ut_metadata")
@@ -277,11 +278,9 @@ class MetadataFetcher:
         never repeating a peer already contacted.
         """
         self._tried: set[tuple[str, int]] = set()
-        announced = False
         last_error = "no peer supplied valid metadata"
         for round_no in range(2):
             peers = await self._discover()
-            announced = True
             fresh = [p for p in peers if p not in self._tried]
             if not fresh:
                 if round_no == 0:
@@ -346,14 +345,11 @@ def build_torrent_dict(info_bytes: bytes, info_hash: bytes,
         raise MagnetError(f"peer sent invalid metadata: {exc}") from None
     if not isinstance(info, dict):
         raise MagnetError("peer sent metadata that is not a dictionary")
-    # belt and braces: the hash was checked, but re-encode canonically
-    if hashlib.sha1(bencode.encode(info)).digest() != info_hash:
+    if hashlib.sha1(info_bytes).digest() != info_hash:
         raise MagnetError("metadata does not match the magnet info hash")
-    meta: dict[bytes, object] = {b"info": info}
-    if magnet.trackers:
-        meta[b"announce"] = magnet.trackers[0].encode()
-        meta[b"announce-list"] = [[t.encode()] for t in magnet.trackers]
-    return bencode.encode(meta)
+    # Insert the raw info bytes unchanged: BitTorrent hashes the exact bytes
+    # the peer sent, not a canonical re-encoding of the dictionary.
+    return metainfo.torrent_from_info(info_bytes, magnet.trackers)
 
 
 async def metadata_from_magnet(magnet: MagnetInfo, *, timeout: float = 30.0,
@@ -368,6 +364,7 @@ async def metadata_from_magnet(magnet: MagnetInfo, *, timeout: float = 30.0,
     """
     merged = list(dict.fromkeys(list(magnet.trackers)
                                + [t for t in (extra_trackers or []) if t]))
+    merged = merged[:metainfo.MAX_TRACKERS]
     magnet = MagnetInfo(info_hash=magnet.info_hash, name=magnet.name,
                         trackers=merged)
     fetcher = MetadataFetcher(magnet.info_hash, make_peer_id(), magnet.trackers,

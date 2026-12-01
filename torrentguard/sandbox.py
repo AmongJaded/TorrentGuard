@@ -97,7 +97,8 @@ def build_bwrap_argv(share_dir: str, repo_dir: str, inner_argv: list[str], *,
 
 def build_download_sandbox(download_dir: str, state_dir: str, repo_dir: str,
                            inner_argv: list[str], *,
-                           ro_files: list[str] | None = None) -> list[str]:
+                           ro_files: list[str] | None = None,
+                           extra_env: dict[str, str] | None = None) -> list[str]:
     """Sandbox for a download: only the target folder and state are writable."""
     for directory in (download_dir, state_dir, repo_dir):
         if not os.path.isdir(directory):
@@ -107,7 +108,7 @@ def build_download_sandbox(download_dir: str, state_dir: str, repo_dir: str,
         ro_dirs=[(repo_dir, "/opt/torrentguard")],
         rw_dirs=[download_dir, state_dir],
         ro_files=list(ro_files or []),
-        extra_env=None)
+        extra_env=extra_env)
 
 
 def describe(share_dir: str, repo_dir: str) -> dict:

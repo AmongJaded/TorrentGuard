@@ -15,7 +15,6 @@ import glob
 import os
 import shutil
 import subprocess
-import sys
 
 
 def _env() -> dict:
@@ -38,6 +37,12 @@ def open_path(path: str, *, runner=None) -> bool:
     path = os.path.abspath(os.path.expanduser(path))
     if not os.path.exists(path):
         return False
+    if os.name == "nt":
+        try:
+            os.startfile(path)  # type: ignore[attr-defined]
+            return True
+        except OSError:
+            return False
     runner = runner or subprocess.Popen
     for opener in ("xdg-open", "kioclient6", "kioclient"):
         exe = shutil.which(opener)

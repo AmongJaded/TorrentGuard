@@ -36,7 +36,7 @@ from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 
 from . import metainfo, tracker, wire
-from .metainfo import MetaInfo, TorrentError
+from .metainfo import MetaInfo
 from .notify import notify
 from .ratelimit import TokenBucket
 from .storage import Storage
@@ -208,6 +208,8 @@ class Seeder:
             try:
                 start_s, end_s = window.split("-", 1)
                 start_h, end_h = int(start_s), int(end_s)
+                if not (0 <= start_h <= 23 and 0 <= end_h <= 23):
+                    raise ValueError("hour outside 0..23")
                 hour = time.localtime().tm_hour
                 if start_h <= end_h:
                     return start_h <= hour < end_h
@@ -283,8 +285,9 @@ class Seeder:
             except Exception:
                 pass
 
-    async def _serve_peer(self, ip: str, port: int) -> None:
-        peer = _Peer(ip, port)
+    async def _serve_peer(self, ip: str, port: int,
+                          peer: _Peer | None = None) -> None:
+        peer = peer or _Peer(ip, port)
         self._peers[peer.key] = peer
         try:
             reader, writer = await asyncio.wait_for(
@@ -377,7 +380,7 @@ class Seeder:
                 self._seen.add((ip, port))
                 peer = _Peer(ip, port)
                 self._peers[peer.key] = peer
-                peer.task = asyncio.create_task(self._serve_peer(ip, port))
+                peer.task = asyncio.create_task(self._serve_peer(ip, port, peer))
             self.stats["peers"] = len(self._peers)
             await asyncio.sleep(1.0)
 
@@ -413,7 +416,11 @@ class Seeder:
         self._stop.set()
 
     async def run(self) -> dict:
-        self.prepare()
+        try:
+            self.prepare()
+        except Exception:
+            self.store.close()
+            raise
         server = None
         if self.cfg.listen_port:
             server = await asyncio.start_server(
@@ -487,7 +494,6 @@ async def _run(args: argparse.Namespace) -> int:
             pass
 
     seeder = Seeder(meta, cfg, log=log, log_json=write_status)
-    stop = asyncio.Event()
 
     def _signal(*_a) -> None:
         seeder.stop()

@@ -4,12 +4,13 @@ import tempfile
 import time
 import unittest
 
-from torrentguard import metainfo, mktorrent, wire
+from torrentguard import metainfo, mktorrent
 from torrentguard.engine import Engine, EngineConfig, PieceJob, make_peer_id
 from torrentguard import storage
 from torrentguard.storage import Storage
 
-import os as _os, sys as _sys
+import os as _os
+import sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
 
 from helpers import (BasePeer, ChokingPeer, CorruptPeer, FlakyPeer,
@@ -103,6 +104,12 @@ class TestEngineDownload(unittest.IsolatedAsyncioTestCase):
             engine.add_peer_hint("127.0.0.1", peer.port)
             snap = await asyncio.wait_for(engine.run(), timeout=45)
             self.assertTrue(snap["complete"], snap)
+            # The final piece is shared with the unselected .exe.  Progress
+            # must count only the selected bytes, not the whole piece.
+            self.assertEqual(snap["verified"], len(good))
+            self.assertEqual(snap["total"], len(good))
+            self.assertEqual(snap["percent"], 100.0)
+            self.assertEqual(snap["left"], 0)
             good_entry, evil_entry = meta.files
             good_path = good_entry.local_path(tmp)
             evil_path = evil_entry.local_path(tmp)
@@ -240,7 +247,6 @@ class TestHostilePeers(unittest.IsolatedAsyncioTestCase):
             engine.add_peer_hint("127.0.0.1", peer.port)
             snap = await asyncio.wait_for(engine.run(), timeout=40)
             self.assertGreaterEqual(snap["bad_pieces"], 1)
-            self.assertGreaterEqual(snap["bad_pieces"], 1)
             self.assertFalse(snap["complete"])
             # Nothing corrupt may reach the disk.
             path = meta.files[0].local_path(tmp)
@@ -301,7 +307,7 @@ class FakePeer:
         self.pending = {}
 
 
-class TestEndgame(unittest.IsolatedAsyncioTestCase):
+class TestEndgameScheduling(unittest.IsolatedAsyncioTestCase):
     def make_engine(self):
         payload = os.urandom(100_000)
         meta, _ = torrent_with_files([(["f.bin"], payload)],
@@ -321,9 +327,12 @@ class TestEndgame(unittest.IsolatedAsyncioTestCase):
     def test_last_piece_is_shared_by_several_peers(self):
         engine, job, _ = self.make_engine()
         self.assertTrue(engine._in_endgame())
-        a = FakePeer("A"); a.have = {2}
-        b = FakePeer("B"); b.have = {2}
-        c = FakePeer("C"); c.have = {2}
+        a = FakePeer("A")
+        a.have = {2}
+        b = FakePeer("B")
+        b.have = {2}
+        c = FakePeer("C")
+        c.have = {2}
         first = engine.next_block_for(a)
         second = engine.next_block_for(b)
         self.assertIsNotNone(first)
@@ -336,7 +345,8 @@ class TestEndgame(unittest.IsolatedAsyncioTestCase):
 
     def test_duplicate_block_is_ignored_not_rejected(self):
         engine, job, _ = self.make_engine()
-        peer = FakePeer("A"); peer.have = {2}
+        peer = FakePeer("A")
+        peer.have = {2}
         index, begin, length = engine.next_block_for(peer)
         data = bytes(length)
         engine.on_block(peer, index, begin, data)

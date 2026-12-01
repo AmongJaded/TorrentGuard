@@ -16,7 +16,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from . import __version__, clamupdate, guard, netshield
-from .appstate import (AppState, Phase, Settings, context_action,
+from .appstate import (AppState, Phase, context_action,
                        download_totals, human, human_time)
 from .theme import LABELS as THEME_LABELS, PALETTES
 from .theme import name_of, palette
@@ -94,7 +94,7 @@ class TorrentGuardGUI:
         self._jobs: dict[str, dict] = {}
         self._known_status: dict[str, str] = {}
         self._toast_job: dict | None = None
-        self._resolving_since = 0.0
+        self._selection_opening = False
         self._build()
         self.root.after(80, self._fit_columns)
         self.root.bind("<Configure>", self._on_configure)
@@ -486,8 +486,6 @@ class TorrentGuardGUI:
         self._refresh_jobs()
 
     def _build_header(self, outer: ttk.Frame) -> None:
-        assets = os.path.join(os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__))), "assets")
         self.header_img = None
         head = tk.Frame(outer, bg=BANNER)
         head.pack(fill="x")
@@ -918,13 +916,19 @@ class TorrentGuardGUI:
             verified = int(job.get("verified_files", 0) or 0)
             total_files = int(job.get("total_files", 0) or 0)
             missing = int(job.get("missing_pieces", 0) or 0)
+            skipped = int(job.get("skipped_pieces", 0) or 0)
             if status == "running":
                 text = (f"verifying — {job.get('percent', 0):.1f}% "
                         f"({job.get('pieces', '')})")
             elif status == "done":
-                text = (f"verified {verified}/{total_files} file(s) — "
-                        + ("all hashes match" if not missing
-                           else f"{missing} piece(s) missing or corrupt"))
+                if missing:
+                    detail = f"{missing} piece(s) missing or corrupt"
+                elif skipped:
+                    detail = (f"selected hashes match; {skipped} shared "
+                              "piece(s) cannot be re-hashed")
+                else:
+                    detail = "all hashes match"
+                text = f"verified {verified}/{total_files} file(s) — {detail}"
                 if job.get("report"):
                     text += " · report saved"
             elif status == "error":
@@ -1290,8 +1294,14 @@ class TorrentGuardGUI:
         self._wait_for_selection()
 
     def _wait_for_selection(self) -> None:
+        if self._selection_opening:
+            return                  # two pollers must not open two dialogs
         if self.state.phase == Phase.SELECTING:
-            self._open_file_dialog()
+            self._selection_opening = True
+            try:
+                self._open_file_dialog()
+            finally:
+                self._selection_opening = False
         elif self.state.phase == Phase.ERROR:
             messagebox.showerror("TorrentGuard",
                                  self.state.error or "cannot resolve magnet")
@@ -2372,9 +2382,11 @@ class SettingsWindow(tk.Toplevel):
             s.max_active_downloads = 0
         s.only_on_ac = self.ac_var.get()
         night = self.night_var.get().strip()
-        if night and not (("-" in night) and all(
-                part.strip().isdigit() for part in night.split("-", 1))):
-            night = ""
+        if night:
+            parts = night.split("-", 1)
+            if (len(parts) != 2 or not all(p.strip().isdigit() for p in parts)
+                    or not all(0 <= int(p) <= 23 for p in parts)):
+                night = ""
         s.night = night
         try:
             s.scan_workers = max(0, min(32, int(
@@ -2679,7 +2691,7 @@ class SettingsWindow(tk.Toplevel):
                            *[w for w in card.winfo_children()
                              if isinstance(w, tk.Label)]):
                 widget.bind("<Button-1>",
-                            lambda _e, l=label: self._pick_theme(l))
+                            lambda _e, theme_label=label: self._pick_theme(theme_label))
             ToolTip(card, f"Apply {label}")
 
         ttk.Label(tab, text="Twenty colour-only palettes: nine light, eleven "

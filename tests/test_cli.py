@@ -4,8 +4,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
-from torrentguard import cli, mktorrent, metainfo
+from torrentguard import cli, jobs, mktorrent, metainfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -57,6 +58,90 @@ class TestVerifyCli(unittest.TestCase):
             target_dir, ".torrentguard-reports",
             sorted(os.listdir(os.path.join(target_dir,
                          ".torrentguard-reports")))[-1])))
+
+
+class TestVerifySelection(unittest.TestCase):
+    def test_piece_shared_with_skipped_file_is_not_reported_missing(self):
+        good = b"g" * 20_480
+        evil = b"MZ" + b"e" * 20_479
+        raw = mktorrent.build_torrent(
+            "demo", [(["good.mp4"], good), (["evil.exe"], evil)],
+            piece_length=16384)
+        root = tempfile.mkdtemp(prefix="tg-verify-mixed-")
+        torrent = os.path.join(root, "demo.torrent")
+        with open(torrent, "wb") as fh:
+            fh.write(raw)
+        os.makedirs(os.path.join(root, "demo"))
+        with open(os.path.join(root, "demo", "good.mp4"), "wb") as fh:
+            fh.write(good)
+        result = run_cli("verify", torrent, "-d", root)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("skipped", result.stdout.lower())
+        self.assertNotIn("MISSING", result.stdout)
+
+
+class TestDetachedDownloadOptions(unittest.TestCase):
+    def test_detach_forwards_all_options_and_metadata(self):
+        parser = cli.build_parser()
+        args = parser.parse_args([
+            "download", "x.torrent", "-d", "/tmp/tg-detach",
+            "--all", "--only-ext", "mp4", "--no-scan",
+            "--quarantine-caution", "--vpn", "wg0", "--require-vpn",
+            "--max-download", "64", "--files", "1,2", "--isolated",
+            "--announce-port", "51413", "--magnet-timeout", "9",
+            "--tracker", "udp://t.example:80/a", "--peer", "1.2.3.4", "5",
+            "--clamav", "/usr/bin/clamscan", "--stop-after", "12345",
+            "--no-resume", "--recheck", "--give-up-after", "600",
+            "--announce-interval", "120", "--read-timeout", "30",
+            "--max-file-mb", "50", "--workers", "2", "--no-adaptive",
+            "--peer-min-kbps", "0", "--no-peer-churn"])
+        captured = {}
+        def fake_spawn(argv, **kwargs):
+            captured["argv"] = argv
+            captured["kwargs"] = kwargs
+            return {"id": "job", "log": "log"}
+        with mock.patch.object(jobs, "spawn", fake_spawn), \
+                mock.patch.object(jobs, "state_dir", return_value="/tmp/tg-state"):
+            self.assertEqual(cli._spawn_download(args), 0)
+        argv = captured["argv"]
+        for flag, value in (
+                ("--stop-after", "12345"), ("--give-up-after", "600.0"),
+                ("--announce-interval", "120"), ("--read-timeout", "30.0"),
+                ("--max-file-mb", "50"), ("--workers", "2"),
+                ("--peer-min-kbps", "0.0"), ("--clamav", "/usr/bin/clamscan")):
+            self.assertIn(flag, argv)
+            self.assertEqual(argv[argv.index(flag) + 1], value)
+        for flag in ("--no-resume", "--recheck", "--no-adaptive",
+                     "--no-peer-churn", "--isolated"):
+            self.assertIn(flag, argv)
+        self.assertEqual(captured["kwargs"]["extra"]["download_dir"],
+                         "/tmp/tg-detach")
+        self.assertEqual(captured["kwargs"]["extra"]["source"], "x.torrent")
+
+    def test_detached_dry_run_does_not_spawn(self):
+        raw = mktorrent.build_torrent("d", [(["f.bin"], b"x" * 100)])
+        path = os.path.join(tempfile.mkdtemp(prefix="tg-dry-"), "d.torrent")
+        with open(path, "wb") as fh:
+            fh.write(raw)
+        args = cli.build_parser().parse_args(
+            ["download", path, "--dry-run", "--detach", "--no-scan"])
+        with mock.patch.object(jobs, "spawn") as spawn:
+            self.assertEqual(cli.cmd_download(args), 0)
+        spawn.assert_not_called()
+
+
+class TestScanSingleFile(unittest.TestCase):
+    def test_scan_file_does_not_touch_neighbours(self):
+        root = tempfile.mkdtemp(prefix="tg-scan-one-")
+        target = os.path.join(root, "target.exe")
+        neighbour = os.path.join(root, "neighbour.exe")
+        for path in (target, neighbour):
+            with open(path, "wb") as fh:
+                fh.write(b"MZ" + b"x" * 400)
+        result = run_cli("scan", target)
+        self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
+        self.assertFalse(os.path.exists(target))
+        self.assertTrue(os.path.exists(neighbour))
 
 
 class TestQuarantineCli(unittest.TestCase):

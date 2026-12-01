@@ -24,6 +24,7 @@ __all__ = [
     "BencodeError",
     "decode",
     "decode_prefix",
+    "decode_with_spans",
     "encode",
     "encode_dict",
     "sha1_info_hash",
@@ -31,6 +32,7 @@ __all__ = [
 
 MAX_DEPTH = 32
 MAX_ITEMS = 200_000
+MAX_NODES = 2_000_000
 MAX_BYTES = 64 * 1024 * 1024  # a single string may not exceed this
 MAX_INT = 2**63 - 1
 
@@ -46,13 +48,17 @@ def _fail(msg: str, pos: int | None = None) -> BencodeError:
 
 
 class _Decoder:
-    __slots__ = ("data", "pos", "n", "max_bytes")
+    __slots__ = ("data", "pos", "n", "max_bytes", "spans", "nodes")
 
     def __init__(self, data: bytes, max_bytes: int) -> None:
         self.data = data
         self.pos = 0
         self.n = len(data)
         self.max_bytes = max_bytes
+        self.nodes = 0
+        # Byte ranges of top-level dictionary values, used to hash the exact
+        # `info` bytes of a .torrent instead of a re-encoded copy.
+        self.spans: dict[bytes, tuple[int, int]] = {}
 
     def _need(self, count: int) -> None:
         if self.pos + count > self.n:
@@ -69,6 +75,9 @@ class _Decoder:
     def value(self, depth: int) -> Any:
         if depth > MAX_DEPTH:
             raise _fail(f"nesting deeper than {MAX_DEPTH} levels", self.pos)
+        self.nodes += 1
+        if self.nodes > MAX_NODES:
+            raise _fail(f"more than {MAX_NODES} values", self.pos)
         self._need(1)
         c = self.data[self.pos]
         if c == 0x69:  # 'i'
@@ -111,7 +120,13 @@ class _Decoder:
                     raise _fail("dictionary key must be a byte string", self.pos)
                 if key in out:
                     raise _fail(f"duplicate dictionary key {key!r}", self.pos)
+                value_start = self.pos
                 out[key] = self.value(depth + 1)
+                if depth == 0:
+                    # Keep the raw value bytes for top-level keys only.  The
+                    # BitTorrent info hash is the SHA-1 of the exact bencoded
+                    # `info` value, not of a canonical re-encoding.
+                    self.spans[key] = (value_start, self.pos)
         if 0x30 <= c <= 0x39:  # '0'..'9'
             start = self.pos
             colon = self.data.find(b":", start)
@@ -157,6 +172,27 @@ def decode_prefix(data: bytes | bytearray | memoryview, *,
     dec = _Decoder(raw, max_bytes)
     value = dec.value(0)
     return value, dec.pos
+
+
+def decode_with_spans(
+    data: bytes | bytearray | memoryview, *, max_bytes: int = MAX_BYTES
+) -> tuple[Any, dict[bytes, tuple[int, int]]]:
+    """Decode exactly one value, plus raw byte ranges of top-level dict values.
+
+    A top-level dictionary's values are recorded as ``(start, end)`` offsets
+    into the input.  Torrent parsing uses this for ``info``: its SHA-1 must be
+    computed from the bytes as they appeared in the file, because BitTorrent
+    does not require dictionary keys to be sorted.  Re-encoding first would
+    silently compute a different info hash for a non-canonical torrent.
+    """
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        raise BencodeError("decode_with_spans() expects bytes")
+    raw = bytes(data)
+    dec = _Decoder(raw, max_bytes)
+    value = dec.value(0)
+    if dec.pos != dec.n:
+        raise _fail("trailing data after top-level value", dec.pos)
+    return value, dec.spans
 
 
 def encode(obj: Any) -> bytes:

@@ -1,13 +1,11 @@
 """Adversarial/resilience checks: try to break the job and input layers."""
 
-import json
 import os
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
-from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -102,8 +100,7 @@ class TestHostileInputs(unittest.TestCase):
         self.assertNotIn("Traceback", result.stdout + result.stderr)
 
     def test_path_escape_names_do_not_create_files(self):
-        from torrentguard import metainfo
-        # parser-level traversal is already covered; prove the CLI refuses it
+                # parser-level traversal is already covered; prove the CLI refuses it
         result = self._run("info", "../../etc/passwd")
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("Traceback", result.stdout + result.stderr)

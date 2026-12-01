@@ -6,6 +6,10 @@ the claims in the README can be checked, not just believed.
 
 Date: 2026-11-23.
 
+> **Post-release audit, 2026-12-01:** the current tree runs **307 tests with 0
+> failures**.  See the audit fixes in README/commit history; the historical
+> output below is kept as the original release evidence.
+
 ---
 
 ## 1. Unit + integration suite

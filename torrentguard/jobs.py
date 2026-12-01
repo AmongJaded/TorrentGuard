@@ -32,17 +32,23 @@ LOGS_DIR = os.path.join(STATE_DIR, "logs")
 
 
 def state_dir() -> str:
-    os.makedirs(STATE_DIR, exist_ok=True)
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
     return STATE_DIR
 
 
 def _ensure() -> None:
-    os.makedirs(JOBS_DIR, exist_ok=True)
-    os.makedirs(LOGS_DIR, exist_ok=True)
+    os.makedirs(JOBS_DIR, mode=0o700, exist_ok=True)
+    os.makedirs(LOGS_DIR, mode=0o700, exist_ok=True)
 
 
 def log_path(job_id: str) -> str:
     return os.path.join(LOGS_DIR, f"{job_id}.log")
+
+
+def _valid_id(job_id: object) -> bool:
+    return (isinstance(job_id, str) and bool(job_id)
+            and os.path.basename(job_id) == job_id
+            and job_id not in (".", ".."))
 
 
 def _path(job_id: str) -> str:
@@ -52,7 +58,8 @@ def _path(job_id: str) -> str:
 def _write(job: dict) -> None:
     _ensure()
     tmp = _path(job["id"]) + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(job, fh)
     os.replace(tmp, _path(job["id"]))
 
@@ -86,6 +93,7 @@ def start_queued(job_id: str) -> dict | None:
     base = {"id", "kind", "label", "pid", "started", "status", "log",
             "status_path", "argv", "updated"}
     extra = {key: value for key, value in job.items() if key not in base}
+    extra.pop("queue_reason", None)
     return spawn(list(job.get("argv") or []),
                  kind=job.get("kind", "download"),
                  label=job.get("label", ""),
@@ -104,9 +112,13 @@ def spawn(argv: list[str], *, kind: str, label: str,
     env = dict(os.environ)
     env["TG_JOB_ID"] = job_id
     env.update(extra_env or {})
-    env.setdefault("PYTHONPATH", os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))))
-    with open(log, "ab") as fh:
+    app_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if env.get("PYTHONPATH"):
+        env["PYTHONPATH"] = app_root + os.pathsep + env["PYTHONPATH"]
+    else:
+        env["PYTHONPATH"] = app_root
+    log_fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(log_fd, "ab") as fh:
         kwargs = {}
         if os.name == "nt":
             kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
@@ -127,6 +139,8 @@ def spawn(argv: list[str], *, kind: str, label: str,
 
 
 def load(job_id: str) -> dict | None:
+    if not _valid_id(job_id):
+        return None
     try:
         with open(_path(job_id), "r", encoding="utf-8") as fh:
             data = json.load(fh)
@@ -147,9 +161,38 @@ def update(job_id: str, **fields) -> None:
         pass
 
 
+def _windows_alive(pid: int) -> bool:
+    """Liveness check for Windows without os.kill (which would terminate)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL,
+                                         wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE,
+                                                ctypes.POINTER(wintypes.DWORD)]
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel32.OpenProcess(0x1000, False, int(pid))  # QUERY_LIMITED
+        if not handle:
+            return False
+        try:
+            code = wintypes.DWORD()
+            ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+            return bool(ok and code.value == 259)  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    except (OSError, AttributeError, ValueError, TypeError):
+        return False
+
+
 def _alive(pid: int) -> bool:
     if not isinstance(pid, int) or pid <= 0:
         return False
+    if os.name == "nt":
+        return _windows_alive(pid)
     # a zombie has exited but still has a /proc entry; treat it as finished
     try:
         with open(f"/proc/{pid}/stat", "rb") as fh:
@@ -182,6 +225,9 @@ def _tree(pid: int) -> list[int]:
     """pid plus all of its descendants (sudo -> bwrap -> python)."""
     if not _alive(pid):
         return []
+    if os.name == "nt":
+        # Windows has no /proc tree here; stop() still terminates the job.
+        return [pid]
     seen: list[int] = [pid]
     index = 0
     while index < len(seen) and len(seen) < 64:
@@ -206,8 +252,23 @@ def _signal_tree(pid: int, sig: int) -> list[int]:
     return pids
 
 
+def _wait_stopped(pids: list[int], timeout: float = 2.0) -> bool:
+    """Wait until every live pid reports state T (stopped)."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        states = [_proc_stat(pid) for pid in pids]
+        if all(state is None or state[0] == "T" for state in states):
+            return True
+        time.sleep(0.01)
+    return False
+
+
 def pause(job_id: str) -> bool:
     """Freeze a running job (and its sandbox children) with SIGSTOP."""
+    if os.name == "nt":
+        # Windows has no SIGSTOP, and os.kill on a non-console signal would
+        # terminate the process instead of pausing it.
+        return False
     job = load(job_id)
     if job is None:
         return False
@@ -217,6 +278,16 @@ def pause(job_id: str) -> bool:
     if not _alive(pid):
         return False
     pids = _signal_tree(pid, signal.SIGSTOP)
+    if not _wait_stopped(pids):
+        # Partial stop: resume everything before reporting failure, otherwise
+        # a record that still says "running" could hide a frozen process.
+        for target in pids:
+            try:
+                os.kill(target, signal.SIGCONT)
+            except OSError:
+                pass
+        if any(_alive(target) for target in pids):
+            return False
     update(job_id, status="paused", paused_pids=pids)
     return True
 
@@ -227,6 +298,11 @@ def resume(job_id: str) -> dict | None:
     if job is None:
         return None
     if job.get("status") == "paused":
+        if os.name == "nt":
+            # Pause is unsupported on Windows and never suspended the process;
+            # clear the stale state without sending SIGCONT.
+            update(job_id, status="running", paused_pids=[])
+            return load(job_id)
         pids = [p for p in (job.get("paused_pids") or [job.get("pid", 0)])
                 if _alive(p)]
         if pids:
@@ -252,8 +328,11 @@ def restart(job_id: str) -> dict | None:
     argv = list(job.get("argv") or [])
     if not argv:
         return None
+    # Keep the immutable launch metadata, not the old live progress fields
+    # (a restarted job must not show its previous percentages).
     extra = {key: job[key] for key in
-             ("download_dir", "source", "files", "size") if key in job}
+             ("download_dir", "source", "data_path", "files", "size",
+              "scan_after") if key in job}
     return spawn(argv, kind=job.get("kind", "download"),
                  label=job.get("label", ""),
                  status_path=job.get("status_path", ""),
@@ -299,9 +378,12 @@ def list_jobs(active_only: bool = False, keep_finished: float = 3600.0) -> list[
     for name in os.listdir(JOBS_DIR):
         if not name.endswith(".json"):
             continue
-        job = load(name[:-5])
+        job_id = name[:-5]
+        job = load(job_id)
         if job is None:
             continue
+        if not isinstance(job.get("id"), str):
+            job["id"] = job_id       # tolerate an older/partial record
         job = refresh(job)
         age = now - job.get("updated", job.get("started", now))
         if (job.get("status") not in ("running", "paused", "queued")
@@ -320,6 +402,8 @@ def list_jobs(active_only: bool = False, keep_finished: float = 3600.0) -> list[
 
 
 def remove(job_id: str) -> bool:
+    if not _valid_id(job_id):
+        return False
     try:
         os.unlink(_path(job_id))
         return True
@@ -335,7 +419,7 @@ def stop(job_id: str) -> bool:
     if not _alive(pid):
         update(job_id, status="stopped", paused_pids=[])
         return True
-    if job.get("status") == "paused":
+    if job.get("status") == "paused" and os.name != "nt":
         for target in (job.get("paused_pids") or [pid]):
             try:
                 os.kill(target, signal.SIGCONT)

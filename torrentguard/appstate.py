@@ -17,14 +17,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import sys
 import threading
 import time
 from dataclasses import dataclass, field
 from enum import Enum
 
 from . import runtime, config as config_mod
-from . import jobs, magnet, metainfo, netshield, signatures, upload_user
+from . import jobs, magnet, metainfo, netshield, upload_user
 from .metainfo import MetaInfo
 from .signatures import Risk
 
@@ -182,6 +181,8 @@ class AppState:
         self.selected_job = ""
         self.on_change = None
         self._lock = threading.Lock()
+        # Guards against a slow magnet A overwriting torrent B resolved later.
+        self._resolve_generation = 0
 
     def save_settings(self) -> bool:
         return config_mod.save(config_mod.settings_dict(self.settings))
@@ -246,6 +247,8 @@ class AppState:
         self.meta = None
         self.rows = []
         self.torrent_path = ""
+        self._resolve_generation += 1
+        generation = self._resolve_generation
         if metainfo.looks_like_magnet(source):
             try:
                 info = metainfo.parse_magnet(source)
@@ -254,7 +257,7 @@ class AppState:
                 return False
             self.phase = Phase.RESOLVING
             self.log(f"magnet {info.info_hash_hex}: fetching metadata")
-            threading.Thread(target=self._resolve_magnet, args=(info,),
+            threading.Thread(target=self._resolve_magnet, args=(info, generation),
                              name="tg-magnet", daemon=True).start()
             self._changed()
             return True
@@ -269,26 +272,36 @@ class AppState:
         self._ready(meta, source)
         return True
 
-    def _resolve_magnet(self, info) -> None:
+    def _resolve_magnet(self, info, generation: int) -> None:
         try:
             hints = self.settings.magnet_peer_hints or None
             meta = asyncio.run(magnet.metadata_from_magnet(
                 info, timeout=self.settings.magnet_timeout,
                 peer_hints=hints, log=lambda msg: self.log(msg)))
         except Exception as exc:                       # noqa: BLE001
-            self._fail(str(exc))
+            if generation == self._resolve_generation:
+                self._fail(str(exc))
             return
-        out_dir = os.path.join(jobs.state_dir(), "torrents")
-        os.makedirs(out_dir, exist_ok=True)
+        if generation != self._resolve_generation:
+            return                      # a newer source replaced this request
+        try:
+            out_dir = os.path.join(jobs.state_dir(), "torrents")
+            os.makedirs(out_dir, exist_ok=True)
+        except OSError as exc:
+            if generation == self._resolve_generation:
+                self._fail(f"cannot store the resolved torrent: {exc}")
+            return
         path = os.path.join(out_dir, meta.info_hash_hex + ".torrent")
         try:
             with open(path, "wb") as fh:
                 fh.write(metainfo.to_torrent_bytes(meta))
             os.chmod(path, 0o600)
         except OSError as exc:
-            self._fail(f"cannot store the resolved torrent: {exc}")
+            if generation == self._resolve_generation:
+                self._fail(f"cannot store the resolved torrent: {exc}")
             return
-        self._ready(meta, path, log_prefix="metadata verified: ")
+        if generation == self._resolve_generation:
+            self._ready(meta, path, log_prefix="metadata verified: ")
 
     def _ready(self, meta: MetaInfo, torrent_path: str,
                log_prefix: str = "opened: ") -> None:
@@ -379,10 +392,7 @@ class AppState:
         return True, ""
 
     def _job_data_key(self, job: dict) -> str:
-        folder = job.get("download_dir") or self.settings.download_dir
-        target = job.get("data_path") or os.path.join(
-            folder, job.get("label") or "")
-        return os.path.abspath(target)
+        return self._job_data_path(job)
 
     def _progress_key(self, job: dict) -> tuple[float, int]:
         percent = job.get("percent")
@@ -435,9 +445,29 @@ class AppState:
         return max(candidates, key=self._progress_key)
 
     def data_path_for(self, job: dict) -> str:
+        return self._job_data_path(job)
+
+    def _job_data_path(self, job: dict) -> str:
+        """Best path for a job's own data, even for records with a short label.
+
+        Older records have no `data_path`; recover the real torrent name from
+        the source file instead of using the 60-character display label.
+        """
+        explicit = job.get("data_path")
+        if explicit:
+            return os.path.abspath(explicit)
         folder = job.get("download_dir") or self.settings.download_dir
-        return job.get("data_path") or os.path.join(
-            folder, job.get("label") or "")
+        source = job.get("source") or ""
+        name = ""
+        if source.lower().endswith(".torrent") and os.path.isfile(source):
+            try:
+                name = metainfo.read_torrent_file(source).name
+            except (metainfo.TorrentError, OSError):
+                name = ""
+        if not name:
+            name = str(job.get("name") or "")
+        return os.path.abspath(os.path.join(
+            folder, name or job.get("label") or ""))
 
     def delete_data(self, job_id: str) -> tuple[bool, str]:
         """Delete one download's data (and its record); never running jobs."""
@@ -566,6 +596,8 @@ class AppState:
             try:
                 start_text, end_text = window.split("-", 1)
                 start, end = int(start_text), int(end_text)
+                if not (0 <= start <= 23 and 0 <= end <= 23):
+                    raise ValueError("hour outside 0..23")
                 hour = time.localtime().tm_hour
                 allowed = (start <= hour < end if start <= end
                            else hour >= start or hour < end)
@@ -644,13 +676,24 @@ class AppState:
     def clear_finished(self) -> int:
         removed = 0
         for job in self.jobs():
-            if job.get("status") != "running" and jobs.remove(job["id"]):
+            # Never drop a record whose process is still alive (paused jobs
+            # would otherwise be stranded with no way to resume or stop them).
+            if job.get("status") in ("running", "paused", "queued"):
+                continue
+            if jobs.remove(job["id"]):
                 removed += 1
         self.log(f"removed {removed} finished job record(s)")
         self._changed()
         return removed
 
     def remove_job(self, job_id: str) -> bool:
+        job = self.job(job_id)
+        if job is not None and job.get("status") in ("running", "paused",
+                                                      "queued"):
+            self.log(f"job {job_id} is still active; stop it before removing "
+                     "its record")
+            self._changed()
+            return False
         ok = jobs.remove(job_id)
         if self.selected_job == job_id:
             self.selected_job = ""
@@ -667,10 +710,11 @@ class AppState:
     def share_job(self, job: dict) -> str:
         """Share a finished download (upload only, sandboxed)."""
         folder = job.get("download_dir") or self.settings.download_dir
-        name = job.get("label") or ""
-        candidate = os.path.join(folder, name) if name else ""
-        if candidate and os.path.isdir(candidate):
+        candidate = self._job_data_path(job)
+        if os.path.isdir(candidate):
             folder = candidate          # multi-file torrent: share only its folder
+        elif os.path.isfile(candidate):
+            folder = os.path.dirname(candidate)   # single file: share its parent
         return self.share_paths(job.get("source") or "", folder)
 
     def share_paths(self, torrent: str, folder: str, *,
@@ -704,11 +748,11 @@ class AppState:
         return share["id"]
 
     def scan_path(self, folder: str) -> str:
-        folder = os.path.abspath(folder)
-        if not os.path.isdir(folder):
-            self.log(f"no such folder: {folder}")
+        target = os.path.abspath(folder)
+        if not os.path.isdir(target) and not os.path.isfile(target):
+            self.log(f"no such file or folder: {target}")
             return ""
-        argv = runtime.command("scan", folder)
+        argv = runtime.command("scan", target)
         if self.settings.incremental_scan:
             argv.append("--incremental")
         if self.settings.scan_workers > 0:
@@ -716,9 +760,9 @@ class AppState:
         if not self.settings.scan_adaptive:
             argv.append("--no-adaptive")
         job = jobs.spawn(argv, kind="scan",
-                         label=os.path.basename(folder.rstrip("/"))[:60],
-                         extra={"download_dir": folder})
-        self.log(f"scanning {folder} as job {job['id']}")
+                         label=os.path.basename(target.rstrip("/"))[:60],
+                         extra={"download_dir": target})
+        self.log(f"scanning {target} as job {job['id']}")
         self._changed()
         return job["id"]
 
@@ -726,12 +770,11 @@ class AppState:
         return self.scan_path(self.settings.download_dir)
 
     def scan_job(self, job: dict) -> str:
-        """Scan only the completed download's own folder when it has one."""
+        """Scan only the completed download's own folder or single file."""
         folder = job.get("download_dir") or self.settings.download_dir
-        name = job.get("label") or ""
-        candidate = os.path.join(folder, name)
-        if candidate and os.path.isdir(candidate):
-            folder = candidate
+        candidate = self._job_data_path(job)
+        if os.path.isdir(candidate) or os.path.isfile(candidate):
+            return self.scan_path(candidate)
         return self.scan_path(folder)
 
     def watch_folder(self) -> str:
@@ -770,6 +813,13 @@ class AppState:
     def _open_path(self, path: str) -> None:
         import shutil
         import subprocess
+        if os.name == "nt":
+            try:
+                os.startfile(path)  # type: ignore[attr-defined]
+                return
+            except OSError as exc:
+                self.log(f"cannot open {path}: {exc}")
+                return
         for opener in ("xdg-open", "kioclient6", "kioclient"):
             exe = shutil.which(opener)
             if exe:

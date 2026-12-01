@@ -23,15 +23,14 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import os
 import random
 import string
 import struct
 import time
 from collections import deque
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
-from . import metainfo, storage, tracker, wire
+from . import storage, tracker, wire
 from .ratelimit import TokenBucket
 from .metainfo import MetaInfo
 from .storage import Storage
@@ -144,7 +143,6 @@ class Engine:
         self.jobs: dict[int, PieceJob] = {}
         self.availability: list[int] = [0] * meta.piece_count
         self.peers: dict[str, "PeerConn"] = {}
-        self.peer_sets: dict[str, set[int]] = {}
         self.candidates: dict[tuple[str, int], PeerInfo] = {}
         self.wanted: list[int] = self.store.wanted_pieces()
         self.wanted_set: set[int] = set(self.wanted)
@@ -176,7 +174,6 @@ class Engine:
         self.on_progress = None
         self._progress_task: asyncio.Task | None = None
         self._last_progress = 0.0
-        self._peer_hints: list[tuple[str, int]] = []
         self._seen_peer_ids: set[bytes] = set()
         # peer performance memory: key -> {rate, blocks, last}
         self._peer_memory: dict[str, dict] = {}
@@ -204,7 +201,14 @@ class Engine:
 
     @property
     def verified_bytes(self) -> int:
-        return sum(self.meta.piece_size(i) for i in self.have)
+        """Bytes of *selected files* covered by verified pieces.
+
+        A piece shared with an unselected file is fully verified in memory,
+        but only its selected spans reach disk.  Counting the whole piece
+        would overstate progress (and can make a safe-mode download announce
+        "left=0" while pieces are still missing).
+        """
+        return self.store.selected_bytes(self.have)
 
     @property
     def wanted_bytes(self) -> int:
@@ -594,14 +598,17 @@ class Engine:
                 self.error = f"VPN guard: {reason}"
                 self.stopped.set()
                 return self.snapshot()
-        if not self.meta.trackers and not self.candidates and not self._peer_hints:
+        if not self.meta.trackers and not self.candidates:
             self.error = ("this torrent has no usable trackers, and DHT is off; "
                           "add a tracker or use a .torrent file")
             self.stopped.set()
             return self.snapshot()
-        self.store.prepare()
+        try:
+            self.store.prepare()
+        except Exception:
+            self.store.close()
+            raise
         self._load_resume()
-        self.add_peer_hints(self._peer_hints)
         self._rate_samples.append((time.monotonic(), 0))
         tasks = [
             asyncio.create_task(self._tracker_loop(), name="tg-trackers"),
@@ -629,8 +636,6 @@ class Engine:
                   for conn in list(self.peers.values())),
                 return_exceptions=True)
             self.store.close()
-            if not self.done.is_set() and not self.error and self.stopped.is_set():
-                pass
         return self.snapshot()
 
     def _load_resume(self) -> None:
@@ -680,7 +685,6 @@ class Engine:
         start = time.monotonic()
         last_progress = start
         last_pieces = 0
-        last_bytes = 0
         while True:
             if self.done.is_set() or self.stopped.is_set():
                 return
@@ -690,7 +694,6 @@ class Engine:
             # stall guard forever.
             if len(self.have) > last_pieces:
                 last_pieces = len(self.have)
-                last_bytes = self.stats["downloaded"]
                 last_progress = now
             if (not self.peers and not self.candidates
                     and self.cfg.no_peers_timeout > 0):
@@ -746,7 +749,7 @@ class Engine:
                 downloaded=self.stats["downloaded"],
                 left=self.left(), event=event, numwant=self.cfg.numwant)
             event = ""
-            wait = 900.0
+            wait = max(60.0, float(self.cfg.announce_interval))
             best: list[float] = []
             any_ok = False
             for res in results:
@@ -767,7 +770,7 @@ class Engine:
             if any_ok:
                 fail_streak = 0
                 if best:
-                    wait = min(best)
+                    wait = min(wait, min(best))
                 if self.stats["downloaded"] == 0:
                     # starved swarm: fresh peers may have an open upload slot
                     wait = min(wait, 60.0)
@@ -858,13 +861,10 @@ class Engine:
 
     def forget_peer(self, peer: "PeerConn") -> None:
         self.peers.pop(peer.key, None)
+        for index in peer.have:
+            if 0 <= index < len(self.availability):
+                self.availability[index] = max(0, self.availability[index] - 1)
         self.release_peer_jobs(peer.key)
-
-    def requeue_peer(self, peer: "PeerConn", info: PeerInfo | None = None) -> None:
-        if info is None:
-            info = PeerInfo(ip=peer.ip, port=peer.port, source="retry")
-        if info.attempts <= self.cfg.max_total_retries:
-            self.candidates.setdefault((info.ip, info.port), info)
 
 
 class PeerConn:
@@ -1093,6 +1093,11 @@ class PeerConn:
         self.pending.clear()
         self.engine.note_peer_closed(self)
         self.engine.forget_peer(self)
+        # A peer id identifies a live connection, not a peer for all time.
+        # Keeping it forever would reject every normal reconnect after an
+        # eviction, a timeout, or a NAT rebind.
+        if self.peer_id:
+            self.engine._seen_peer_ids.discard(self.peer_id)
         if (not self.kicked and self.info is not None
                 and not self.engine.complete
                 and self.info.attempts <= self.cfg.max_total_retries):

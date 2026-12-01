@@ -150,6 +150,20 @@ class TestWrapper(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(parsed.total_length, meta.total_length)
         self.assertEqual(parsed.trackers, ["http://t.example/announce"])
 
+    def test_wrapper_preserves_noncanonical_info_bytes(self):
+        meta, raw, _payload = build([(["a.bin"], b"a" * 5000)])
+        info = bencode.decode(raw)[b"info"]
+        info_bytes = b"d" + b"".join(
+            str(len(key)).encode() + b":" + key + bencode.encode(value)
+            for key, value in reversed(list(info.items()))) + b"e"
+        info_hash = hashlib.sha1(info_bytes).digest()
+        self.assertNotEqual(info_hash, meta.info_hash)
+        m = metainfo.MagnetInfo(info_hash=info_hash, name="demo")
+        torrent_bytes = magnet.build_torrent_dict(info_bytes, info_hash, m)
+        self.assertIn(b"4:info" + info_bytes, torrent_bytes)
+        parsed = metainfo.parse_torrent(torrent_bytes)
+        self.assertEqual(parsed.info_hash, info_hash)
+
 
 class TestExtHandshakeBits(unittest.TestCase):
     def test_reserved_bit_is_bep10(self):

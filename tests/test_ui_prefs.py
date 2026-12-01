@@ -2,7 +2,6 @@ import os
 import stat
 import sys
 import tempfile
-import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -62,6 +61,15 @@ class TestConfig(unittest.TestCase):
                                                 "unknown": 1})
         self.assertEqual(loaded.max_download_kbps, 0.0)
         self.assertEqual(loaded.theme, "daylight")
+
+    def test_bool_strings_and_nonfinite_numbers_are_safe(self):
+        loaded = config.apply_dict(Settings(), {
+            "notify": "false", "sandbox_downloads": "yes",
+            "max_download_kbps": "nan", "max_active_downloads": "two"})
+        self.assertFalse(loaded.notify)
+        self.assertTrue(loaded.sandbox_downloads)
+        self.assertEqual(loaded.max_download_kbps, 0.0)
+        self.assertEqual(loaded.max_active_downloads, 0)
 
     def test_contextual_action_labels(self):
         from torrentguard.appstate import context_action

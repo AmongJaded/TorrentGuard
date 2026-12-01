@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 
 __all__ = ["TokenBucket", "kbps_to_bps"]
@@ -14,7 +15,7 @@ def kbps_to_bps(value: float) -> int:
         value = float(value)
     except (TypeError, ValueError):
         return 0
-    if value <= 0:
+    if value <= 0 or not math.isfinite(value):
         return 0
     return int(value * 1024)
 

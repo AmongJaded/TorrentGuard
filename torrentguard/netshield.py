@@ -103,6 +103,8 @@ def _kind(name: str) -> str:
 
 def local_ipv4(name: str) -> str | None:
     """IPv4 address of an interface via ioctl (no subprocess, no parsing)."""
+    if fcntl is None:
+        return None
     sock = None
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -117,6 +119,8 @@ def local_ipv4(name: str) -> str | None:
 
 
 def _flags(name: str) -> int:
+    if fcntl is None:
+        return 0
     sock = None
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

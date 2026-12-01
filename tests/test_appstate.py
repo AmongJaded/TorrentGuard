@@ -11,13 +11,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 _os = os
 _os.environ.setdefault("TORRENTGUARD_DISABLE_CLAMAV", "1")
 
-from helpers import ExtPeer
+from helpers import ExtPeer  # noqa: E402
 
-from torrentguard import appstate as appstate_mod
-from torrentguard import jobs as jobs_mod
-from torrentguard import metainfo, mktorrent
-from torrentguard.appstate import AppState, Phase, Settings, human
-from torrentguard.signatures import Risk
+from torrentguard import jobs as jobs_mod  # noqa: E402
+from torrentguard import metainfo, mktorrent  # noqa: E402
+from torrentguard.appstate import AppState, Phase, Settings, human  # noqa: E402
 
 
 def build(files, name="demo", piece_length=16384,
@@ -324,6 +322,36 @@ class TestStartJobs(IsolatedStateDir):
         argv = self.spawned[-1]["argv"]
         self.assertEqual(argv[argv.index("scan") + 1], folder)
 
+    def test_scan_job_uses_data_path_not_truncated_label(self):
+        state = AppState(Settings(download_dir=self.tmp))
+        folder = os.path.join(self.tmp, "a-very-long-name-" + "x" * 80)
+        os.makedirs(folder)
+        state.scan_job({"label": os.path.basename(folder)[:60],
+                        "data_path": folder, "download_dir": self.tmp})
+        argv = self.spawned[-1]["argv"]
+        self.assertEqual(argv[argv.index("scan") + 1], folder)
+
+    def test_scan_job_can_target_a_single_file(self):
+        state = AppState(Settings(download_dir=self.tmp))
+        path = os.path.join(self.tmp, "movie.mkv")
+        with open(path, "wb") as fh:
+            fh.write(b"data")
+        state.scan_job({"label": "movie.mkv", "data_path": path,
+                        "download_dir": self.tmp})
+        argv = self.spawned[-1]["argv"]
+        self.assertEqual(argv[argv.index("scan") + 1], path)
+
+    def test_share_job_uses_data_path_not_truncated_label(self):
+        state = AppState(Settings(download_dir=self.tmp))
+        _, raw, _ = build([(["a.mkv"], b"a" * 500)])
+        torrent = write_torrent(raw, self.tmp, "share.torrent")
+        folder = os.path.join(self.tmp, "a-very-long-name-" + "y" * 80)
+        os.makedirs(folder)
+        state.share_job({"source": torrent, "label": "y" * 60,
+                         "data_path": folder, "download_dir": self.tmp})
+        argv = self.spawned[-1]["argv"]
+        self.assertEqual(argv[argv.index("--share") + 1], folder)
+
 
 class TestCleanup(IsolatedStateDir):
     def _job(self, job_id="del1", **extra):
@@ -400,6 +428,26 @@ class TestCleanup(IsolatedStateDir):
         state.resolve(write_torrent(raw, self.tmp))
         self._job(source=state.torrent_path, status="done")
         self.assertEqual(len(state.duplicate_jobs()), 1)
+
+    def test_clear_finished_keeps_paused_and_queued_records(self):
+        state = AppState(Settings(download_dir=self.tmp))
+        self._job(job_id="paused", status="paused", pid=os.getpid())
+        self._job(job_id="queued", status="queued", pid=0)
+        self.assertEqual(state.clear_finished(), 0)
+        self.assertIsNotNone(jobs_mod.load("paused"))
+        self.assertIsNotNone(jobs_mod.load("queued"))
+        self._job(job_id="done", status="done", pid=0)
+        self.assertEqual(state.clear_finished(), 1)
+        self.assertIsNone(jobs_mod.load("done"))
+
+    def test_remove_job_refuses_an_active_record(self):
+        state = AppState(Settings(download_dir=self.tmp))
+        self._job(job_id="live", status="running", pid=os.getpid())
+        self.assertFalse(state.remove_job("live"))
+        self.assertIsNotNone(jobs_mod.load("live"))
+        self._job(job_id="live", status="stopped", pid=0)
+        self.assertTrue(state.remove_job("live"))
+        self.assertIsNone(jobs_mod.load("live"))
 
 
     def test_download_totals_prefers_verified_bytes(self):

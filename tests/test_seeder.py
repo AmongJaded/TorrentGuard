@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 import os
 import socket
 import struct
@@ -221,6 +220,30 @@ class TestSeeder(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bytes(requester.data), payload)
         self.assertGreater(elapsed, 0.8,
                            "64 KiB/s should take about a second for 128 KiB")
+
+    async def test_failed_outbound_peer_is_removed(self):
+        meta, payload = make_torrent(2)
+        share = tempfile.mkdtemp(prefix="tg-share-dead-")
+        write_share(meta, payload, share)
+        port = free_port()
+        seeder = Seeder(meta, SeedConfig(
+            share_dir=share, peer_hints=[("127.0.0.1", port)],
+            duration=30), log=lambda _m: None)
+        task = asyncio.create_task(seeder.run())
+        seen_key = ("127.0.0.1", port)
+        peer_key = f"127.0.0.1:{port}"
+        try:
+            for _ in range(50):
+                await asyncio.sleep(0.05)
+                if (seen_key in seeder._seen
+                        and peer_key not in seeder._peers):
+                    break
+            await asyncio.sleep(0.2)
+            self.assertIn(seen_key, seeder._seen)
+            self.assertNotIn(peer_key, seeder._peers)
+        finally:
+            seeder.stop()
+            await asyncio.wait_for(task, timeout=10)
 
     async def test_listen_mode_serves_inbound_peer(self):
         meta, payload = make_torrent(4)

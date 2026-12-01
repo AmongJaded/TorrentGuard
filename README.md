@@ -7,7 +7,7 @@ it downloaded before you can run anything.
 
 It is written from scratch in plain Python (standard library only). There is
 no libtorrent, no bundled binary, no third-party dependency to trust: the
-application code is **12,811 lines of Python** you can read.
+application code is **13,364 lines of Python** you can read.
 
 > **Windows note:** Windows currently gets only the **file-type and structure
 > checks**. ClamAV content scanning, VPN interface binding, and the upload
@@ -591,7 +591,7 @@ The engine's invariants are enforced in code, not just documented:
 python3 -m unittest discover -s tests -v
 ```
 
-133 tests, hermetic by default: they build real `.torrent` files, run a real
+307 tests, hermetic by default: they build real `.torrent` files, run a real
 seeder over loopback, and assert byte-exact downloads, zero uploads, quarantine
 behaviour, hostile-metadata rejection, tracker parsing (against local HTTP and
 UDP trackers) and interface/VPN detection. No network access is needed.

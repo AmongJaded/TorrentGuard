@@ -29,14 +29,13 @@ import time
 import zipfile
 from dataclasses import dataclass, field, asdict
 
-CLAMAV_MAX_BYTES = (2 ** 31) - 1       # ClamAV's per-file hard limit
-CHUNK_BYTES = 1536 * 1024 * 1024       # 1.5 GiB chunks for huge files
-CHUNK_OVERLAP = 64 * 1024 * 1024       # every boundary byte is in two chunks
-from typing import Iterable
-
 from . import signatures
 from .metainfo import MetaInfo
 from .signatures import Assessment, Risk
+
+CLAMAV_MAX_BYTES = (2 ** 31) - 1       # ClamAV's per-file hard limit
+CHUNK_BYTES = 1536 * 1024 * 1024       # 1.5 GiB chunks for huge files
+CHUNK_OVERLAP = 64 * 1024 * 1024       # every boundary byte is in two chunks
 
 __all__ = [
     "Policy",
@@ -996,6 +995,16 @@ def _cache_path(root: str) -> str:
     return os.path.join(root, REPORT_DIRNAME, SCAN_CACHE_FILE)
 
 
+def _definitions_stamp() -> str:
+    """Identify the current ClamAV database so a cache cannot survive an update."""
+    try:
+        from . import clamupdate
+        status = clamupdate.load_status()
+        return f"{status.get('last_success') or ''}|{status.get('date_text') or ''}"
+    except Exception:                           # noqa: BLE001
+        return ""
+
+
 def _load_cache(root: str) -> dict:
     try:
         with open(_cache_path(root), encoding="utf-8") as fh:
@@ -1006,7 +1015,10 @@ def _load_cache(root: str) -> dict:
         return {}
     if data.get("__version__") != SCAN_CACHE_VERSION:
         return {}            # old heuristics: force a real re-scan
+    if data.get("__stamp__") != _definitions_stamp():
+        return {}            # new signatures: unchanged files must be rechecked
     data.pop("__version__", None)
+    data.pop("__stamp__", None)
     return data
 
 
@@ -1018,6 +1030,7 @@ def _save_cache(root: str, cache: dict) -> None:
         tmp = path + ".tmp"
         payload = dict(cache)
         payload["__version__"] = SCAN_CACHE_VERSION
+        payload["__stamp__"] = _definitions_stamp()
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(payload, fh, indent=2)
         os.chmod(tmp, 0o600)
@@ -1068,8 +1081,14 @@ def _tally(report: ScanReport, verdict: Verdict) -> None:
 def scan_download(root: str, meta: MetaInfo | None = None, *,
                   policy: Policy | None = None,
                   progress=None, incremental: bool = False,
-                  prescanned: dict[str, Verdict] | None = None) -> ScanReport:
-    """Scan everything under `root`, apply the policy, write a JSON report."""
+                  prescanned: dict[str, Verdict] | None = None,
+                  only_files: list[str] | None = None) -> ScanReport:
+    """Scan everything under `root`, apply the policy, write a JSON report.
+
+    `only_files` limits the scan to those paths (used when the user selects a
+    single file); `root` is then their parent so quarantine/report locations
+    stay together.
+    """
     policy = policy or Policy()
     report = ScanReport(root=root, torrent=meta.name if meta else "",
                         max_file_mb=policy.clamav_max_file_mb,
@@ -1079,7 +1098,12 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
     eicar_path = _write_eicar() if clamscan else ""
 
     entries: list[tuple[str, str]] = []
-    if meta is not None:
+    if only_files is not None:
+        for path in only_files:
+            if os.path.lexists(path):
+                entries.append((os.path.abspath(path),
+                                os.path.basename(path)))
+    elif meta is not None:
         for f in meta.files:
             if f.length == 0 and not f.selected:
                 continue
@@ -1093,7 +1117,7 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
                 path = os.path.join(dirpath, name)
                 entries.append((path, os.path.relpath(path, root)))
 
-    cache = _load_cache(root) if incremental else {}
+    cache = _load_cache(root) if incremental and only_files is None else {}
     skipped: dict[str, dict] = {}
     if incremental:
         for path, relpath in entries:
@@ -1210,12 +1234,25 @@ def scan_download(root: str, meta: MetaInfo | None = None, *,
             except Exception:
                 pass
 
+    # Files the live scanner quarantined are gone from `entries`, but their
+    # verdicts still belong in the final report.  Otherwise a malware finding
+    # during download would disappear from the end-of-job scan summary.
+    if prescanned:
+        seen_relpaths = {v.relpath for v in report.verdicts}
+        for relpath, verdict in prescanned.items():
+            if relpath in seen_relpaths:
+                continue
+            report.prescanned += 1
+            _tally(report, verdict)
+            report.verdicts.append(verdict)
+
     if eicar_path:
         try:
             os.unlink(eicar_path)
         except OSError:
             pass
-    _save_cache(root, new_cache)
+    if only_files is None:
+        _save_cache(root, new_cache)
     report.report_path = _write_report(root, report)
     return report
 

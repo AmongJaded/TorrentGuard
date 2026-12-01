@@ -319,6 +319,20 @@ class TestScanDownload(unittest.TestCase):
         self.assertEqual(len(data["verdicts"]), 4)
         self.assertIn("danger", report.summary())
 
+    def test_prescanned_quarantine_survives_missing_file(self):
+        path = os.path.join(self.root, "evil.exe")
+        os.unlink(path)
+        verdict = guard.Verdict(
+            relpath="evil.exe", size=400, risk=int(Risk.DANGER),
+            kind="executable", name_risk=int(Risk.DANGER),
+            content_risk=int(Risk.DANGER), reasons=["test finding"],
+            action="quarantine")
+        report = scan_download(self.root, None, policy=Policy(),
+                               prescanned={"evil.exe": verdict})
+        self.assertIn(verdict, report.verdicts)
+        self.assertIn(verdict, report.dangerous)
+        self.assertEqual(report.prescanned, 1)
+
     def test_scan_progress_callback_covers_every_file(self):
         calls = []
         report = scan_download(

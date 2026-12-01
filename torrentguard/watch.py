@@ -55,7 +55,7 @@ def read_source(path: str) -> str | None:
     return os.path.abspath(path)
 
 
-def archive(source: str, directory: str) -> str:
+def _archive_target(source: str, directory: str) -> str:
     target_dir = os.path.join(directory, WATCHED_DIRNAME)
     os.makedirs(target_dir, mode=0o700, exist_ok=True)
     name = os.path.basename(source)
@@ -65,12 +65,19 @@ def archive(source: str, directory: str) -> str:
     while os.path.exists(target):
         target = f"{stem}-{number}{ext}"
         number += 1
-    shutil.move(source, target)
+    return target
+
+
+def archive(source: str, directory: str, *, copy: bool = False) -> str:
+    target = _archive_target(source, directory)
+    if copy:
+        shutil.copy2(source, target)
+    else:
+        shutil.move(source, target)
     return target
 
 
 def download_argv(source: str, download_dir: str) -> list[str]:
-    import sys
     return runtime.command("download", source,
             "-d", download_dir, "--yes", "--quiet")
 
@@ -97,14 +104,38 @@ def process_once(directory: str, download_dir: str, *,
         if source is None:
             log(f"watcher: not a usable torrent/magnet yet: {path}")
             continue
+        archived = ""
+        if path.lower().endswith(".torrent"):
+            # The detached download must not race the watcher moving its
+            # source away.  Give the job a stable copy in the archive folder.
+            try:
+                archived = archive(path, directory, copy=True)
+            except OSError as exc:
+                log(f"watcher: could not archive {path}: {exc}")
+                continue
+            source = archived
         try:
             spawn(download_argv(source, download_dir), kind="download",
                   label=os.path.basename(path)[:60],
                   extra={"download_dir": download_dir, "source": source})
         except Exception as exc:                     # noqa: BLE001
+            if archived:
+                try:
+                    os.unlink(archived)
+                except OSError:
+                    pass
             log(f"watcher: could not queue {path}: {exc}")
             continue
-        archive(path, directory)
+        if archived:
+            try:
+                os.unlink(path)
+            except OSError:
+                log(f"watcher: queued, but could not remove {path}")
+        else:
+            try:
+                archive(path, directory)
+            except OSError as exc:
+                log(f"watcher: queued, but could not archive {path}: {exc}")
         settled.pop(path, None)
         started += 1
         log(f"watcher: queued {os.path.basename(path)}")

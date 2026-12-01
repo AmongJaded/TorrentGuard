@@ -68,6 +68,12 @@ class TestHostileInput(unittest.TestCase):
         with self.assertRaises(BencodeError):
             bencode.decode(b"1x:a")
 
+    def test_total_value_count_is_capped(self):
+        from unittest import mock
+        with mock.patch.object(bencode, "MAX_NODES", 4):
+            with self.assertRaises(BencodeError):
+                bencode.decode(b"l1:a1:b1:c1:d1:ee")
+
 
 class TestPrefix(unittest.TestCase):
     def test_prefix_stops_at_value(self):
@@ -79,6 +85,21 @@ class TestPrefix(unittest.TestCase):
         value, used = bencode.decode_prefix(b"d1:ai1eeextra")
         self.assertEqual(value, {b"a": 1})
         self.assertEqual(used, 8)
+
+    def test_top_level_value_spans_are_raw_offsets(self):
+        raw = b"d4:infod4:name1:xe4:meta1:ye"
+        value, spans = bencode.decode_with_spans(raw)
+        self.assertEqual(value, {b"info": {b"name": b"x"}, b"meta": b"y"})
+        start, end = spans[b"info"]
+        self.assertEqual(raw[start:end], b"d4:name1:xe")
+        start, end = spans[b"meta"]
+        self.assertEqual(raw[start:end], b"1:y")
+
+    def test_spans_keep_noncanonical_info_bytes(self):
+        raw = b"d4:infod4:name1:x3:zzz1:yee"
+        _value, spans = bencode.decode_with_spans(raw)
+        start, end = spans[b"info"]
+        self.assertEqual(raw[start:end], b"d4:name1:x3:zzz1:ye")
 
 
 if __name__ == "__main__":

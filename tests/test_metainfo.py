@@ -1,3 +1,4 @@
+import hashlib
 import os
 import tempfile
 import unittest
@@ -25,6 +26,16 @@ def rewrite(data: bytes, mutator) -> bytes:
     obj = bencode.decode(data)
     mutator(obj)
     return bencode.encode(obj)
+
+
+def unsorted_info_torrent(raw: bytes) -> tuple[bytes, bytes]:
+    """Return a valid .torrent whose top-level info keys are in reverse order."""
+    info = bencode.decode(raw)[b"info"]
+    body = b"".join(
+        str(len(key)).encode() + b":" + key + bencode.encode(value)
+        for key, value in reversed(list(info.items())))
+    info_bytes = b"d" + body + b"e"
+    return b"d4:info" + info_bytes + b"e", info_bytes
 
 
 class TestParseValid(unittest.TestCase):
@@ -160,6 +171,58 @@ class TestHostileMetadata(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p = meta.files[0].local_path(tmp)
             self.assertTrue(os.path.realpath(p).startswith(os.path.realpath(tmp)))
+
+    def test_non_bytes_utf8_name_falls_back(self):
+        raw = simple_torrent()
+        def bad_name(obj):
+            obj[b"info"][b"name.utf-8"] = 123
+        meta = metainfo.parse_torrent(rewrite(raw, bad_name))
+        self.assertEqual(meta.name, "payload.bin")
+
+    def test_empty_utf8_name_falls_back_to_name(self):
+        raw = simple_torrent()
+        def empty_name(obj):
+            obj[b"info"][b"name.utf-8"] = b""
+        meta = metainfo.parse_torrent(rewrite(raw, empty_name))
+        self.assertEqual(meta.name, "payload.bin")
+
+    def test_non_text_path_component_rejected(self):
+        raw = multi_torrent()
+        def bad_path(obj):
+            obj[b"info"][b"files"][0][b"path"][0] = 123
+        with self.assertRaises(TorrentError):
+            metainfo.parse_torrent(rewrite(raw, bad_path))
+
+    def test_tracker_list_is_capped(self):
+        raw = mktorrent.build_torrent(
+            "t", [(["x"], b"d" * 50)], piece_length=16384,
+            announce_list=[[f"http://tracker{i}.example/a"] for i in range(100)])
+        meta = metainfo.parse_torrent(raw)
+        self.assertEqual(len(meta.trackers), metainfo.MAX_TRACKERS)
+
+
+class TestRawInfoHash(unittest.TestCase):
+    def test_hash_uses_bytes_as_written_not_re_encoding(self):
+        canonical = simple_torrent()
+        raw, info_bytes = unsorted_info_torrent(canonical)
+        info = bencode.decode(raw)[b"info"]
+        self.assertNotEqual(
+            bencode.sha1_info_hash(info),
+            hashlib.sha1(info_bytes).digest())
+        meta = metainfo.parse_torrent(raw)
+        self.assertEqual(
+            meta.info_hash, hashlib.sha1(info_bytes).digest())
+        self.assertEqual(meta.info_hash_hex, meta.info_hash.hex())
+
+    def test_to_torrent_bytes_preserves_unsorted_info(self):
+        canonical = simple_torrent()
+        raw, info_bytes = unsorted_info_torrent(canonical)
+        meta = metainfo.parse_torrent(raw)
+        rebuilt = metainfo.to_torrent_bytes(meta)
+        self.assertIn(b"4:info" + info_bytes, rebuilt)
+        reparsed = metainfo.parse_torrent(rebuilt)
+        self.assertEqual(reparsed.info_hash, meta.info_hash)
+        self.assertEqual(reparsed.total_length, meta.total_length)
 
 
 class TestMagnet(unittest.TestCase):

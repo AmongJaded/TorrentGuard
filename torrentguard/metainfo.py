@@ -42,6 +42,7 @@ __all__ = [
     "parse_magnet",
     "looks_like_magnet",
     "to_torrent_bytes",
+    "torrent_from_info",
 ]
 
 MIN_PIECE_LENGTH = 16 * 1024
@@ -49,6 +50,7 @@ MAX_PIECE_LENGTH = 64 * 1024 * 1024
 MAX_FILES = 50_000
 MAX_PATH_DEPTH = 32
 MAX_TRACKER_URL = 2048
+MAX_TRACKERS = 32
 MAX_NAME_BYTES = 200
 
 _SCHEME_RE = re.compile(r"^(https?|udp)://", re.IGNORECASE)
@@ -195,6 +197,10 @@ class MetaInfo:
     creation_date: int = 0
     source_uri: str = ""
     warnings: list[str] = field(default_factory=list)
+    # Exact bencoded `info` value from the source.  Needed because the info
+    # hash is SHA-1(raw bytes), not SHA-1(canonical re-encoding); keeping it
+    # also lets a magnet-resolved torrent be saved and shared unchanged.
+    info_bytes: bytes = b""
 
     # -- basics ---------------------------------------------------------
     @property
@@ -304,6 +310,10 @@ def _tracker_list(meta: dict) -> list[str]:
             for url in tier:
                 if isinstance(url, (bytes, bytearray)):
                     found.append(_text(bytes(url)))
+                    if len(found) >= MAX_TRACKERS * 4:
+                        break
+            if len(found) >= MAX_TRACKERS * 4:
+                break
     clean: list[str] = []
     for url in found:
         url = url.strip().replace("\r", "").replace("\n", "").replace("\x00", "")
@@ -313,6 +323,8 @@ def _tracker_list(meta: dict) -> list[str]:
             continue
         if url not in clean:
             clean.append(url)
+            if len(clean) >= MAX_TRACKERS:
+                break
     return clean
 
 
@@ -321,7 +333,7 @@ def parse_torrent(data: bytes, *, source_uri: str = "") -> MetaInfo:
     if len(data) > bencode.MAX_BYTES:
         raise TorrentError("torrent file is unreasonably large")
     try:
-        meta = bencode.decode(data)
+        meta, spans = bencode.decode_with_spans(data)
     except bencode.BencodeError as exc:
         raise TorrentError(f"not a valid torrent file: {exc}") from None
     if not isinstance(meta, dict):
@@ -329,15 +341,21 @@ def parse_torrent(data: bytes, *, source_uri: str = "") -> MetaInfo:
     info = meta.get(b"info")
     if not isinstance(info, dict):
         raise TorrentError("torrent file has no info dictionary")
+    info_span = spans.get(b"info")
+    if info_span is None:
+        raise TorrentError("torrent has no raw info dictionary")
+    info_bytes = data[info_span[0]:info_span[1]]
 
     warnings: list[str] = []
-    try:
-        info_hash = bencode.sha1_info_hash(info)
-    except bencode.BencodeError as exc:
-        raise TorrentError(f"cannot compute info hash: {exc}") from None
+    # The v1 info hash covers the exact bytes in the file.  BEP 3 wants sorted
+    # keys, but the wire format does not enforce it, so use the raw slice
+    # rather than a canonical re-encoding that could name a different torrent.
+    info_hash = hashlib.sha1(info_bytes).digest()
 
-    name_raw = info.get(b"name.utf-8") or _require_bytes(info, b"name", "torrent name")
-    name = safe_name(_text(name_raw), fallback="torrent")
+    name_raw = info.get(b"name.utf-8")
+    if not isinstance(name_raw, (bytes, bytearray)) or not name_raw:
+        name_raw = _require_bytes(info, b"name", "torrent name")
+    name = safe_name(_text(bytes(name_raw)), fallback="torrent")
 
     piece_length = info.get(b"piece length")
     if not isinstance(piece_length, int):
@@ -377,8 +395,11 @@ def parse_torrent(data: bytes, *, source_uri: str = "") -> MetaInfo:
                 raw_path = entry.get(b"path")
             if not isinstance(raw_path, list) or not raw_path:
                 raise TorrentError("file entry has no path")
-            parts = [_text(bytes(p)) if isinstance(p, (bytes, bytearray)) else str(p)
-                     for p in raw_path]
+            parts = []
+            for part in raw_path:
+                if not isinstance(part, (bytes, bytearray)):
+                    raise TorrentError("file path component is not text")
+                parts.append(_text(bytes(part)))
             safe = sanitize_path(parts)
             if safe in seen:
                 raise TorrentError("torrent contains duplicate file paths")
@@ -431,6 +452,7 @@ def parse_torrent(data: bytes, *, source_uri: str = "") -> MetaInfo:
         if isinstance(meta.get(b"creation date", 0), int) else 0,
         source_uri=source_uri,
         warnings=warnings,
+        info_bytes=info_bytes,
     )
 
 
@@ -505,7 +527,26 @@ def parse_magnet(uri: str) -> MagnetInfo:
         tr = tr.strip()
         if _SCHEME_RE.match(tr) and len(tr) <= MAX_TRACKER_URL and tr not in trackers:
             trackers.append(tr)
+            if len(trackers) >= MAX_TRACKERS:
+                break
     return MagnetInfo(info_hash=info_hash, name=name, trackers=trackers)
+
+
+def torrent_from_info(info_bytes: bytes, trackers: list[str]) -> bytes:
+    """Wrap raw, already-bencoded info bytes in a canonical .torrent dict.
+
+    The info value is inserted byte-for-byte: re-encoding it would change its
+    SHA-1 whenever the source used a non-canonical key order.
+    """
+    items: list[tuple[bytes, bytes]] = [(b"info", info_bytes)]
+    if trackers:
+        items.append((b"announce", bencode.encode(trackers[0])))
+        items.append((b"announce-list",
+                      bencode.encode([[t] for t in trackers])))
+    items.sort(key=lambda pair: pair[0])
+    body = b"".join(str(len(key)).encode("ascii") + b":" + key + value
+                    for key, value in items)
+    return b"d" + body + b"e"
 
 
 def to_torrent_bytes(meta: MetaInfo) -> bytes:
@@ -514,6 +555,9 @@ def to_torrent_bytes(meta: MetaInfo) -> bytes:
     Needed to share a torrent that came from a magnet link: the seeder (and
     any other BitTorrent client) needs a real .torrent file on disk.
     """
+    raw_info = meta.info_bytes
+    if raw_info and hashlib.sha1(raw_info).digest() == meta.info_hash:
+        return torrent_from_info(raw_info, meta.trackers)
     info: dict[bytes, object] = {
         b"name": meta.name.encode("utf-8"),
         b"piece length": meta.piece_length,
@@ -529,11 +573,7 @@ def to_torrent_bytes(meta: MetaInfo) -> bytes:
         ]
     if meta.private:
         info[b"private"] = 1
-    doc: dict[bytes, object] = {b"info": info}
-    if meta.trackers:
-        doc[b"announce"] = meta.trackers[0].encode("utf-8")
-        doc[b"announce-list"] = [[t.encode("utf-8")] for t in meta.trackers]
-    return bencode.encode(doc)
+    return torrent_from_info(bencode.encode(info), meta.trackers)
 
 
 def verify_self(meta: MetaInfo) -> list[str]:

@@ -7,7 +7,6 @@ import shutil
 import subprocess
 
 from . import runtime
-import sys
 
 __all__ = ["notify"]
 

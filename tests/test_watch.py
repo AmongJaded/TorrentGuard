@@ -39,6 +39,9 @@ class TestWatch(unittest.TestCase):
         argv, kwargs = self.spawned[0]
         self.assertIn("download", argv)
         self.assertEqual(kwargs["kind"], "download")
+        # The detached job must point at a stable copy, not the source file
+        # the watcher is about to move away.
+        self.assertTrue(os.path.isfile(kwargs["extra"]["source"]))
 
     def test_magnet_file_is_queued(self):
         path = os.path.join(self.dir, "x.magnet")

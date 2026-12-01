@@ -23,7 +23,7 @@ import os
 import time
 from dataclasses import dataclass
 
-from .metainfo import FileEntry, MetaInfo, TorrentError
+from .metainfo import FileEntry, MetaInfo
 
 STATE_DIRNAME = ".torrentguard-state"
 
@@ -95,12 +95,35 @@ class Storage:
     def piece_wanted(self, index: int) -> bool:
         return self._wanted[index]
 
+    def piece_fully_selected(self, index: int) -> bool:
+        """True when every span of the piece belongs to a selected file.
+
+        A piece that overlaps an unselected file cannot be re-hashed from disk:
+        the skipped bytes were deliberately never written.  Callers that
+        report verification results must not call such a piece corrupt.
+        """
+        return all(self.selection[span.file_index]
+                   for span in self._piece_spans[index])
+
     def wanted_pieces(self) -> list[int]:
         return [i for i, w in enumerate(self._wanted) if w]
 
     def wanted_bytes(self) -> int:
         total = 0
         for index in self.wanted_pieces():
+            for span in self._piece_spans[index]:
+                if self.selection[span.file_index]:
+                    total += span.length
+        return total
+
+    def selected_bytes(self, indices: set[int]) -> int:
+        """Bytes of selected files covered by the given verified pieces.
+
+        A piece may straddle a selected and an unselected file, so counting a
+        whole piece overstates progress whenever safe mode skips a neighbour.
+        """
+        total = 0
+        for index in indices:
             for span in self._piece_spans[index]:
                 if self.selection[span.file_index]:
                     total += span.length
@@ -141,17 +164,19 @@ class Storage:
     def _open_file(self, idx: int, path: str, length: int) -> int:
         if idx in self._fds:
             return self._fds[idx]
+        if os.path.islink(path):
+            raise StorageError(f"refusing to follow a symlink: {path}")
         if self.read_only:
             flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-            flags |= getattr(os, "O_CLOEXEC", 0)
+            flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
             try:
                 fd = os.open(path, flags)
             except OSError as exc:
                 raise StorageError(f"cannot open {path}: {exc}") from None
             self._fds[idx] = fd
             return fd
-        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
-        flags |= getattr(os, "O_CLOEXEC", 0)
+        flags = (os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+                 | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0))
         try:
             fd = os.open(path, flags, 0o600)
         except OSError as exc:
@@ -161,7 +186,9 @@ class Storage:
             raise StorageError(f"cannot open {path}: {exc}") from None
         try:
             os.fchmod(fd, 0o600)
-        except OSError:
+        except (OSError, AttributeError):
+            # Some platforms (notably Windows) lack fchmod; os.open already
+            # requested mode 0600 where the platform honours it.
             pass
         self._fds[idx] = fd
         return fd
@@ -190,14 +217,53 @@ class Storage:
     def _pwrite_all(fd: int, data: bytes, offset: int) -> None:
         view = memoryview(data)
         pos = 0
+        pwrite = getattr(os, "pwrite", None)
+        if pwrite is None:
+            # Windows has no positional write.  The engine uses one fd per file
+            # and writes from one task, so seek-then-write is safe here.
+            try:
+                os.lseek(fd, offset, os.SEEK_SET)
+            except OSError as exc:
+                raise StorageError(f"disk seek failed: {exc}") from None
+            while pos < len(view):
+                try:
+                    n = os.write(fd, view[pos:])
+                except OSError as exc:
+                    raise StorageError(f"disk write failed: {exc}") from None
+                if n <= 0:
+                    raise StorageError("disk write returned zero bytes")
+                pos += n
+            return
         while pos < len(view):
             try:
-                n = os.pwrite(fd, view[pos:], offset + pos)
+                n = pwrite(fd, view[pos:], offset + pos)
             except OSError as exc:
                 raise StorageError(f"disk write failed: {exc}") from None
             if n <= 0:
                 raise StorageError("disk write returned zero bytes")
             pos += n
+
+    @staticmethod
+    def _read_at(fd: int, view: memoryview, offset: int) -> int:
+        """Read into `view` at an absolute file offset; returns bytes read."""
+        preadv = getattr(os, "preadv", None)
+        if preadv is not None:
+            return preadv(fd, [view], offset)
+        try:
+            os.lseek(fd, offset, os.SEEK_SET)
+        except OSError:
+            return 0
+        have = 0
+        while have < len(view):
+            try:
+                chunk = os.read(fd, len(view) - have)
+            except OSError:
+                break
+            if not chunk:
+                break
+            view[have:have + len(chunk)] = chunk
+            have += len(chunk)
+        return have
 
     def read_piece(self, index: int) -> bytes | None:
         """Read a piece back from disk (used by recheck). Unwritten spans are
@@ -215,8 +281,9 @@ class Storage:
                         fd = self._open_file(span.file_index, path, entry.length)
                 if fd is not None:
                     try:
-                        have = os.preadv(fd, [memoryview(out)[pos:pos + span.length]],
-                                         span.file_offset)
+                        have = self._read_at(
+                            fd, memoryview(out)[pos:pos + span.length],
+                            span.file_offset)
                     except OSError:
                         have = 0
             if have < span.length:

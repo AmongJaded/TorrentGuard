@@ -80,11 +80,9 @@ def _is_public(ip: str) -> bool:
         addr = ipaddress.ip_address(ip)
     except ValueError:
         return False
-    if addr.is_loopback or addr.is_unspecified or addr.is_multicast:
-        return False
-    if getattr(addr, "is_private", False):
-        return False
-    return True
+    # `is_global` is stricter than "not private": it also excludes CGNAT,
+    # documentation ranges, link-local and other non-routable space.
+    return addr.is_global and not addr.is_multicast
 
 
 def parse_peers(peers_blob: bytes | list, *, allow_private: bool = False,
@@ -217,9 +215,13 @@ def _http_get(url: str, timeout: float) -> bytes:
     except OSError as exc:
         raise TrackerError(f"cannot resolve tracker: {exc}") from None
     infos.sort(key=lambda info: 0 if info[0] == socket.AF_INET else 1)
+    host_header = f"[{host}]" if ":" in host else host
+    default_port = 443 if scheme == "https" else 80
+    if port != default_port:
+        host_header += f":{port}"
     payload = (
         f"GET {path} HTTP/1.1\r\n"
-        f"Host: {host}" + (f":{port}" if port not in (80, 443) else "") + "\r\n"
+        f"Host: {host_header}\r\n"
         "User-Agent: TorrentGuard/1.0\r\n"
         "Accept: */*\r\n"
         "Accept-Encoding: identity\r\n"
