@@ -15,7 +15,7 @@ def main() -> int:
     try:
         code = win_sandbox.run(
             ["C:\\Windows\\System32\\cmd.exe", "/c",
-             f'echo module-ok > "{marker}"'],
+             "echo module-ok > ok.txt"],
             read_dirs=[], write_dirs=[work], read_files=[],
             cwd=work)
         print("exit", code)
