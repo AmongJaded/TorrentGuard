@@ -1729,6 +1729,28 @@ class VpnWindow(tk.Toplevel):
         self.destroy()
 
     def _open_network(self) -> None:
+        if os.name == "nt":
+            try:
+                os.startfile("ms-settings:network-vpn")  # type: ignore[attr-defined]
+                self.status.configure(
+                    text="Opened Windows VPN settings. Add or connect the "
+                         "VPN there, then press Refresh.", foreground=OK)
+                return
+            except OSError:
+                pass
+            try:
+                subprocess.Popen(["control.exe", "/name",
+                                  "Microsoft.NetworkAndSharingCenter"],
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+                self.status.configure(
+                    text="Opened Windows network settings. Create/connect "
+                         "the VPN, then press Refresh.", foreground=OK)
+            except OSError as exc:
+                self.status.configure(
+                    text=f"Could not open Windows network settings: {exc}",
+                    foreground=WARN)
+            return
         candidates = (
             ("kcmshell6", ["kcm_networkmanagement"]),
             ("systemsettings", ["kcm_networkmanagement"]),
@@ -2341,17 +2363,22 @@ class SettingsWindow(tk.Toplevel):
         ttk.Label(tab, text="KiB/s applied to sharing",
                   style="PanelMuted.TLabel").grid(row=1, column=2, sticky="w")
         self.sandbox_dl = tk.BooleanVar(value=s.sandbox_downloads)
-        ttk.Checkbutton(tab, text="Sandbox downloads (bubblewrap; Linux only: "
-                                  "only the download folder is writable)",
-                        variable=self.sandbox_dl,
-                        style="Panel.TCheckbutton").grid(
-            row=2, column=0, columnspan=3, sticky="w", pady=(14, 0))
+        self.sandbox_dl_cb = ttk.Checkbutton(
+            tab, text="Sandbox downloads (bubblewrap; Linux only: "
+                      "only the download folder is writable)",
+            variable=self.sandbox_dl, style="Panel.TCheckbutton")
+        self.sandbox_dl_cb.grid(row=2, column=0, columnspan=3, sticky="w",
+                                pady=(14, 0))
         self.sandbox_ul = tk.BooleanVar(value=s.sandbox_uploads)
-        ttk.Checkbutton(tab, text="Sandbox uploads (bubblewrap; Linux only: only "
-                                  "the shared folder is visible, read-only)",
-                        variable=self.sandbox_ul,
-                        style="Panel.TCheckbutton").grid(
-            row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        self.sandbox_ul_cb = ttk.Checkbutton(
+            tab, text="Sandbox uploads (bubblewrap; Linux only: only "
+                      "the shared folder is visible, read-only)",
+            variable=self.sandbox_ul, style="Panel.TCheckbutton")
+        self.sandbox_ul_cb.grid(row=3, column=0, columnspan=3, sticky="w",
+                                pady=(6, 0))
+        if os.name == "nt":
+            self.sandbox_dl_cb.configure(state="disabled")
+            self.sandbox_ul_cb.configure(state="disabled")
         self.notify_var = tk.BooleanVar(value=s.notify)
         ttk.Checkbutton(tab, text="Desktop notifications when a job finishes",
                         variable=self.notify_var,

@@ -9,7 +9,7 @@ It is written from scratch in plain Python. The application uses only the
 standard library; the optional bundled ClamAV engine is a separate
 GPL-2.0-licensed component, not a hidden application dependency. There is no
 libtorrent and no third-party Python package to trust: the application code is
-**13,715 lines of Python** you can read.
+**13,742 lines of Python** you can read.
 
 > **Windows note:** the Windows build includes the GUI, download engine,
 > type/structure checks, bundled ClamAV content scanning with freshclam,
