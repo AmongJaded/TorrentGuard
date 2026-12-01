@@ -1,0 +1,52 @@
+name: Windows native smoke test
+on:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python version
+        run: python --version
+      - name: AppContainer API probe
+        shell: pwsh
+        run: |
+          @'
+          import ctypes
+          from ctypes import wintypes
+          u = ctypes.WinDLL('userenv', use_last_error=True)
+          sid = ctypes.c_void_p()
+          f = u.CreateAppContainerProfile
+          f.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                        ctypes.c_void_p, wintypes.DWORD,
+                        ctypes.POINTER(ctypes.c_void_p)]
+          f.restype = ctypes.c_long
+          r = f('TorrentGuardProbe', 'TorrentGuardProbe', '', None, 0,
+                ctypes.byref(sid))
+          print('CreateAppContainerProfile', hex(r & 0xffffffff), bool(sid.value))
+          raise SystemExit(0 if r >= 0 else 1)
+          '@ | Set-Content -Path probe_appcontainer.py -Encoding utf8
+          python probe_appcontainer.py
+      - name: Download released portable build
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/AmongJaded/TorrentGuard/releases/download/v0.1/TorrentGuard-0.1.0-windows-portable.zip" -OutFile tg.zip
+          Expand-Archive tg.zip -DestinationPath .
+      - name: Doctor (bundled ClamAV)
+        shell: pwsh
+        run: |
+          & .\TorrentGuard\tgcli.exe doctor
+          if ($LASTEXITCODE -ne 0) { throw "doctor failed" }
+      - name: EICAR content scan
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path eicar -Force | Out-Null
+          Set-Content -Path eicar\eicar.txt -NoNewline -Value 'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+          & .\TorrentGuard\tgcli.exe scan .\eicar
+          if ($LASTEXITCODE -ne 2) { throw "expected exit 2 for EICAR, got $LASTEXITCODE" }
+      - name: GUI selftest
+        shell: pwsh
+        run: |
+          & .\TorrentGuard\TorrentGuard.exe --selftest
+          if ($LASTEXITCODE -ne 0) { throw "GUI selftest failed" }
