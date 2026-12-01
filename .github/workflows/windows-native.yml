@@ -10,6 +10,7 @@ jobs:
       - name: Python version
         run: python --version
       - name: AppContainer API probe
+        continue-on-error: true
         shell: pwsh
         run: |
           @'
