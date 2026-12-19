@@ -267,6 +267,22 @@ exit 0
         self.assertTrue(results[os.path.abspath(path)].startswith("clean"))
 
 
+class TestClamScanDiscovery(unittest.TestCase):
+    def test_vendored_engine_preferred_over_path_wrapper(self):
+        tmp = tempfile.mkdtemp(prefix="tg-claim-")
+        fake_pkg = os.path.join(tmp, "pkg", "torrentguard")
+        os.makedirs(fake_pkg)
+        vendor = write(os.path.join(tmp, "pkg", "vendor", "clamav", "usr",
+                                    "bin", "clamscan"), b"#!/bin/sh\n", 0o755)
+        write(os.path.join(tmp, "bin", "clamscan"), b"#!/bin/sh\n", 0o755)
+        with mock.patch.object(guard, "__file__",
+                               os.path.join(fake_pkg, "guard.py")), \
+             mock.patch.dict(os.environ, {
+                 "PATH": os.path.join(tmp, "bin"),
+                 "TORRENTGUARD_DISABLE_CLAMAV": ""}):
+            self.assertEqual(guard.find_clamscan(), vendor)
+
+
 class TestRealClamAV(unittest.TestCase):
     def test_engine_detects_eicar_and_clears_clean_files(self):
         with mock.patch.dict(

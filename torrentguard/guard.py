@@ -232,22 +232,15 @@ _CLAM_CANDIDATES = (
 
 
 def find_clamscan() -> str | None:
-    """Locate a usable clamscan binary (host, flatpak, or vendored copy).
+    """Locate a usable clamscan binary (vendored copy, host, or flatpak).
 
     Set TORRENTGUARD_DISABLE_CLAMAV=1 to skip scanning entirely (tests, or a
     user who does not want the extra CPU time).
     """
     if os.environ.get("TORRENTGUARD_DISABLE_CLAMAV", "").lower() in ("1", "true", "yes"):
         return None
-    for cand in _CLAM_CANDIDATES:
-        if os.path.isabs(cand):
-            if os.path.isfile(cand) and os.access(cand, os.X_OK):
-                return cand
-        else:
-            found = shutil.which(cand)
-            if found:
-                return found
-    # a copy extracted by tools/install_clamav.sh (Arch package layout first)
+    # The bundled engine is the one this app updates and tests; use it before
+    # a system/third-party wrapper that may rewrite freshclam's arguments.
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     for rel in (("vendor", "clamav", "usr", "bin", "clamscan"),
                 ("vendor", "clamav", "bin", "clamscan"),
@@ -256,6 +249,14 @@ def find_clamscan() -> str | None:
         vendored = os.path.join(here, *rel)
         if os.path.isfile(vendored) and os.access(vendored, os.X_OK):
             return vendored
+    for cand in _CLAM_CANDIDATES:
+        if os.path.isabs(cand):
+            if os.path.isfile(cand) and os.access(cand, os.X_OK):
+                return cand
+        else:
+            found = shutil.which(cand)
+            if found:
+                return found
     return None
 
 

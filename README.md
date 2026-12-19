@@ -603,7 +603,7 @@ The engine's invariants are enforced in code, not just documented:
 python3 -m unittest discover -s tests -v
 ```
 
-311 tests, hermetic by default: they build real `.torrent` files, run a real
+312 tests, hermetic by default: they build real `.torrent` files, run a real
 seeder over loopback, and assert byte-exact downloads, zero uploads, quarantine
 behaviour, hostile-metadata rejection, tracker parsing (against local HTTP and
 UDP trackers) and interface/VPN detection. No network access is needed.
