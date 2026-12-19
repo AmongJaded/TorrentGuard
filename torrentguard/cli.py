@@ -26,10 +26,10 @@ from . import (__version__, guard, magnet, metainfo, mktorrent, netshield,
                runtime, signatures, storage, upload_user, watch as watch_mod)
 from .engine import Engine, EngineConfig, EngineError, make_peer_id
 from .metainfo import MetaInfo, TorrentError
+from .paths import DEFAULT_DIR, resolve_download_dir
 from .signatures import Risk
 from .storage import Storage
 
-DEFAULT_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "TorrentGuard")
 PROG = "torrentguard"
 
 
@@ -317,8 +317,14 @@ def _run_isolated_download(args: argparse.Namespace) -> int:
         return 1
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     state = jobs.state_dir()
-    download_dir = os.path.abspath(os.path.expanduser(args.dir or DEFAULT_DIR))
-    os.makedirs(download_dir, exist_ok=True)
+    try:
+        download_dir, notice = resolve_download_dir(args.dir or DEFAULT_DIR)
+    except OSError as exc:
+        print(f"{PROG}: {exc}", file=sys.stderr)
+        return 1
+    if notice:
+        print(f"{PROG}: {notice}", file=sys.stderr)
+    args.dir = download_dir
     source = os.path.abspath(args.source) if os.path.isfile(args.source) else args.source
     inner = runtime.command("download", source,
              "-d", download_dir, "--sandboxed")
@@ -463,8 +469,19 @@ def _cmd_download(args: argparse.Namespace) -> int:
             print("  cancelled (use --all only if you truly trust the source)")
             return 1
 
-    download_dir = os.path.abspath(os.path.expanduser(args.dir or DEFAULT_DIR))
-    os.makedirs(download_dir, exist_ok=True)
+    try:
+        download_dir, notice = resolve_download_dir(args.dir or DEFAULT_DIR)
+    except OSError as exc:
+        print(f"{PROG}: {exc}", file=sys.stderr)
+        return 1
+    if notice:
+        print(f"{PROG}: {notice}", file=sys.stderr)
+    args.dir = download_dir
+    job_id = os.environ.get("TG_JOB_ID", "")
+    if job_id:
+        from . import jobs as jobs_mod
+        jobs_mod.update(job_id, download_dir=download_dir,
+                        data_path=os.path.join(download_dir, meta.name))
 
     vpn_guard = None
     bind = None
@@ -532,7 +549,6 @@ def _cmd_download(args: argparse.Namespace) -> int:
     for host, port in hints + magnet_peers:
         engine.add_peer_hint(host, port)
     printer = ProgressPrinter(quiet=args.quiet)
-    job_id = os.environ.get("TG_JOB_ID", "")
     history: list[int] = []
     if job_id:
         from . import jobs as jobs_mod

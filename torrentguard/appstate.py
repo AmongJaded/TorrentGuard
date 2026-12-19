@@ -25,9 +25,8 @@ from enum import Enum
 from . import runtime, config as config_mod
 from . import jobs, magnet, metainfo, netshield, upload_user, win_sandbox
 from .metainfo import MetaInfo
+from .paths import DEFAULT_DIR, resolve_download_dir
 from .signatures import Risk
-
-DEFAULT_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "TorrentGuard")
 
 
 class Phase(str, Enum):
@@ -511,9 +510,17 @@ class AppState:
             self.log(f"cannot start: {reason}")
             return ""
         assert self.meta is not None
+        try:
+            folder, notice = resolve_download_dir(self.settings.download_dir)
+        except OSError as exc:
+            self.error = str(exc)
+            self.log(f"cannot start: {self.error}")
+            return ""
+        if notice:
+            self.log(notice)
         scan = self.settings.scan_after if scan_after is None else bool(scan_after)
         argv = runtime.command("download",
-                self.torrent_path, "-d", self.settings.download_dir,
+                self.torrent_path, "-d", folder,
                 "--yes", "--quiet",
                 "--files", ",".join(str(n) for n in self.selected_numbers()))
         if self.settings.max_download_kbps:
@@ -535,9 +542,8 @@ class AppState:
             argv.append("--require-vpn")
         env = {"TG_NO_NOTIFY": "1"} if not self.settings.notify else {}
         extra = {"source": self.torrent_path,
-                 "download_dir": self.settings.download_dir,
-                 "data_path": os.path.join(
-                     self.settings.download_dir, self.meta.name),
+                 "download_dir": folder,
+                 "data_path": os.path.join(folder, self.meta.name),
                  "files": len(self.selected_numbers()),
                  "scan_after": bool(scan),
                  "size": self.selected_bytes()}

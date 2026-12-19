@@ -15,7 +15,7 @@ from helpers import ExtPeer  # noqa: E402
 
 from torrentguard import appstate as appstate_mod  # noqa: E402
 from torrentguard import jobs as jobs_mod  # noqa: E402
-from torrentguard import metainfo, mktorrent  # noqa: E402
+from torrentguard import metainfo, mktorrent, paths as paths_mod  # noqa: E402
 from torrentguard.appstate import AppState, Phase, Settings, human  # noqa: E402
 
 
@@ -192,6 +192,36 @@ class TestStartJobs(IsolatedStateDir):
         self.assertIn("--no-scan", argv)
         self.assertEqual(self.spawned[-1]["kind"], "download")
         self.assertEqual(self.spawned[-1]["extra"]["files"], 1)
+
+    def test_start_download_creates_missing_chosen_folder(self):
+        state = self._state_with_torrent()
+        folder = os.path.join(self.tmp, "dl")
+        self.assertFalse(os.path.exists(folder))
+        self.assertTrue(state.start_download())
+        self.assertTrue(os.path.isdir(folder))
+        argv = self.spawned[-1]["argv"]
+        self.assertEqual(argv[argv.index("-d") + 1], folder)
+
+    def test_start_download_falls_back_when_chosen_folder_is_unusable(self):
+        chosen = os.path.join(self.tmp, "chosen")
+        with open(chosen, "w", encoding="utf-8") as fh:
+            fh.write("not a folder")
+        fallback = os.path.join(self.tmp, "downloads")
+        with mock.patch.object(paths_mod, "default_downloads_dir",
+                               return_value=fallback):
+            state = AppState(Settings(download_dir=chosen))
+            _, raw, _ = build([(["a.mkv"], b"a" * 500)])
+            state.resolve(write_torrent(raw, self.tmp))
+            self.assertTrue(state.start_download())
+        argv = self.spawned[-1]["argv"]
+        self.assertEqual(argv[argv.index("-d") + 1], fallback)
+        self.assertEqual(self.spawned[-1]["extra"]["download_dir"], fallback)
+        self.assertEqual(self.spawned[-1]["extra"]["data_path"],
+                         os.path.join(fallback, "demo"))
+        self.assertTrue(os.path.isdir(fallback))
+        self.assertTrue(any("download folder unavailable" in line
+                            for line in state.log_lines))
+        self.assertEqual(state.settings.download_dir, chosen)
 
     def test_share_paths_uses_sandbox_and_limit(self):
         state = AppState(Settings(download_dir=self.tmp, max_upload_kbps=128))

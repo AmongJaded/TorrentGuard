@@ -156,6 +156,11 @@ The same layout at 1024×768 is in
   slow, choking or empty, the download keeps announcing and retrying until you
   stop it (the tray shows `waiting for peers`). `--give-up-after SECONDS` brings
   back an optional timeout; the default is forever.
+* **A vanished download folder doesn't stop a download.** If the chosen folder
+  cannot be created or written (for example a symlink to an unplugged drive),
+  TorrentGuard falls back to the user `Downloads` folder and records the real
+  destination on the job. A normally absent folder is still created, and the
+  chosen path is left intact so it works again when the drive returns.
 * **Problems are red.** The badge row is a live health strip: `VPN off` (or a
   configured VPN that is down), missing ClamAV, missing sandbox and an open port
   are red; shares are amber; healthy checks are green. Clicking the VPN item
@@ -603,7 +608,7 @@ The engine's invariants are enforced in code, not just documented:
 python3 -m unittest discover -s tests -v
 ```
 
-312 tests, hermetic by default: they build real `.torrent` files, run a real
+322 tests, hermetic by default: they build real `.torrent` files, run a real
 seeder over loopback, and assert byte-exact downloads, zero uploads, quarantine
 behaviour, hostile-metadata rejection, tracker parsing (against local HTTP and
 UDP trackers) and interface/VPN detection. No network access is needed.

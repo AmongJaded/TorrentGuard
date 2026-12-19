@@ -382,5 +382,76 @@ class TestCli(unittest.TestCase):
         self.assertIn("nothing selected", result.stdout)
 
 
+class TestDownloadFallback(unittest.TestCase):
+    def test_unusable_folder_downloads_to_home_downloads_and_updates_job(self):
+        tmp = tempfile.mkdtemp(prefix="tg-fallback-")
+        payload = os.urandom(40_000)
+        raw = mktorrent.build_torrent("fallback", [(["f.bin"], payload)],
+                                      piece_length=16384)
+        torrent = os.path.join(tmp, "fallback.torrent")
+        with open(torrent, "wb") as fh:
+            fh.write(raw)
+        payload_path = os.path.join(tmp, "payload.bin")
+        with open(payload_path, "wb") as fh:
+            fh.write(payload)
+        chosen = os.path.join(tmp, "chosen")
+        try:
+            os.symlink(os.path.join(tmp, "unplugged"), chosen)
+        except (OSError, NotImplementedError):
+            with open(chosen, "w", encoding="utf-8") as fh:
+                fh.write("not a folder")
+        home = os.path.join(tmp, "home")
+        os.makedirs(home)
+        state = os.path.join(tmp, "state")
+        jobs_dir = os.path.join(state, "jobs")
+        os.makedirs(jobs_dir)
+        job_id = "fallback01"
+        with open(os.path.join(jobs_dir, job_id + ".json"), "w",
+                  encoding="utf-8") as fh:
+            json.dump({"id": job_id, "kind": "download", "label": "fallback",
+                       "status": "running", "started": 0}, fh)
+
+        env = dict(os.environ)
+        env["PYTHONPATH"] = ROOT
+        env["TG_SEEDER_EXT"] = "1"
+        seed = subprocess.Popen(
+            [sys.executable, os.path.join(HERE, "seeder_main.py"), torrent,
+             payload_path],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            env=env)
+        try:
+            line = seed.stdout.readline().strip()
+            self.assertTrue(line.startswith("PORT"), line)
+            port = int(line.split()[1])
+            result = run_cli(
+                "download", torrent, "-d", chosen,
+                "--peer", "127.0.0.1", str(port), "--yes", "--no-scan",
+                env_extra={"HOME": home, "USERPROFILE": home,
+                           "TG_JOB_ID": job_id,
+                           "TORRENTGUARD_STATE_DIR": state,
+                           "TG_NO_NOTIFY": "1"})
+        finally:
+            seed.terminate()
+            try:
+                seed.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                seed.kill()
+            seed.stdout.close()
+        combined = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, combined)
+        self.assertIn("download folder unavailable", combined)
+        fallback = os.path.join(home, "Downloads")
+        target = os.path.join(fallback, "fallback")
+        with open(target, "rb") as fh:
+            self.assertEqual(fh.read(), payload)
+        self.assertTrue(os.path.islink(chosen)
+                        or os.path.isfile(chosen))
+        with open(os.path.join(jobs_dir, job_id + ".json"),
+                  encoding="utf-8") as fh:
+            job = json.load(fh)
+        self.assertEqual(job["download_dir"], fallback)
+        self.assertEqual(job["data_path"], target)
+
+
 if __name__ == "__main__":
     unittest.main()
